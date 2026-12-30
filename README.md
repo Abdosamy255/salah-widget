@@ -4,7 +4,7 @@
 
 ويدجت مجاني وخفيف لسطح المكتب على **Windows 10/11** و **Linux**، من غير إعلانات ومن غير حساب.
 
-**[الموقع](https://salah-widget.vercel.app/)** · **[تحميل نسخة Windows](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Windows.exe)** · **[تحميل نسخة Linux](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip)**
+**[الموقع](https://salah-widget.vercel.app/)** · **[تحميل نسخة Windows](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Windows.exe)** · **[تحميل نسخة Linux](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.deb)**
 
 </div>
 
@@ -51,7 +51,15 @@
 
 ### Linux
 
-حمّل [SalahWidget-Linux.zip](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip) وفك ضغطه، وبعدها افتح Terminal جوه الفولدر ونفّذ:
+**Ubuntu و Mint و Debian وأشباههم:**
+
+1. حمّل [SalahWidget-Linux.deb](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.deb).
+2. اضغط عليه دبل كليك، بعدها **Install**، واكتب كلمة سر جهازك. لو مفتحش بالدبل كليك: كليك يمين، ثم Open With، واختار App Center أو Software Install.
+3. افتح **Salah Widget** من قائمة البرامج. من أول مرة هيفتح لوحده مع بداية الجهاز، وتقدر تقفلها من الإعدادات.
+
+لإزالته: من نفس برنامج التثبيت، أو كليك يمين على أيقونته في قائمة البرامج.
+
+**باقي التوزيعات (Fedora و Arch و openSUSE):** حمّل [SalahWidget-Linux.zip](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip) وفك ضغطه، وبعدها افتح Terminal جوه الفولدر ونفّذ:
 
 </div>
 
@@ -61,7 +69,7 @@ chmod +x install.sh && ./install.sh
 
 <div dir="rtl">
 
-المثبّت بينزّل مكتبة الواجهة Qt 6 لو مش موجودة، ويضيف أيقونة في قائمة البرامج وعلى سطح المكتب، ويشغّل الويدجت مع بداية الجهاز. التفاصيل والإزالة في [linux/README.md](linux/README.md).
+سكربت التثبيت بينزّل مكتبة الواجهة Qt 6 لو مش موجودة، ويضيف أيقونة في قائمة البرامج وعلى سطح المكتب، ويشغّل الويدجت مع بداية الجهاز. التفاصيل والإزالة في [linux/README.md](linux/README.md).
 
 ## الاستخدام
 
@@ -92,10 +100,11 @@ run.bat
 python test_salah.py
 build.bat
 
-# Linux: run, test
+# Linux: run, test, build the .deb
 cd linux
 python3 salah_linux.py
 python3 test_salah.py
+./packaging/build_deb.sh   # builds dist/SalahWidget-Linux.deb
 ```
 
 <div dir="rtl">
