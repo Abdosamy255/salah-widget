@@ -32,8 +32,9 @@ TOAST_W, TOAST_PAD = 372, 18          # TOAST_PAD leaves room for the soft shado
 RADIUS = 8                            # matches the Windows 11 window corner
 
 DAYS_AR = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
-DHIKR_STEPS = (10, 15, 20, 30, 45, 60)
+DHIKR_STEPS = (5, 10, 15, 20, 30, 45, 60)
 GLASS_MIN, GLASS_MAX = 0.55, 1.0
+SIZE_MIN, SIZE_MAX = 0.7, 1.6         # how far the widget can shrink and grow
 
 HERO = (16, 62, 280, 128)             # x, y, w, h of the hero card in the full layout
 
@@ -543,16 +544,23 @@ def _settings_look(c, ui, m) -> None:
         c.text(t2.name, cx + cw / 2, y + 101, 12, th.accent if on else th.text, "s", "c")
         focus_ring(c, ui, th, rid, cx, y, cw, 116, 12)
 
-    # glass density
+    # size and glass density
     y = 268
-    c.rrect(x, y, w, 58, 12, fill=th.card, stroke=th.line)
-    c.text("كثافة الزجاج", x + w - 16, y + 27, 12.5, th.text, "s")
-    c.text("كلما قلّت ظهرت الخلفية", x + w - 16, y + 45, 11, th.sub)
+    c.rrect(x, y, w, 100, 12, fill=th.card, stroke=th.line)
     sx, sw_ = x + 62, 196
-    slider(c, ui, th, "glass", sx, y + 29, sw_, m.glass, GLASS_MIN, GLASS_MAX, m.act.set_glass)
-    c.text(f"{round(m.glass * 100)}%", x + 16, y + 33.5, 12, th.sub, "s", "l", rtl=False)
+    c.text("حجم الويدجت", x + w - 16, y + 21, 12.5, th.text, "s")
+    c.text("أو Ctrl مع عجلة الماوس فوقه", x + w - 16, y + 38, 11, th.sub)
+    size = float(s["widget_size"])
+    slider(c, ui, th, "widget_size", sx, y + 25, sw_, size, SIZE_MIN, SIZE_MAX, m.act.set_size)
+    c.text(f"{round(size * 100)}%", x + 16, y + 29.5, 12, th.sub, "s", "l", rtl=False)
+    c.rrect(x + 16, y + 50, w - 32, 1, 0.1, fill=th.line)
+    y += 50
+    c.text("كثافة الزجاج", x + w - 16, y + 21, 12.5, th.text, "s")
+    c.text("كلما قلّت ظهرت الخلفية", x + w - 16, y + 38, 11, th.sub)
+    slider(c, ui, th, "glass", sx, y + 25, sw_, m.glass, GLASS_MIN, GLASS_MAX, m.act.set_glass)
+    c.text(f"{round(m.glass * 100)}%", x + 16, y + 29.5, 12, th.sub, "s", "l", rtl=False)
 
-    y = 350
+    y = 390
     section(c, th, "على سطح المكتب", W - 24, y)
     y += 12
     rows = (
@@ -563,11 +571,12 @@ def _settings_look(c, ui, m) -> None:
         ("check_updates", "التنبيه بالتحديثات الجديدة", f"الإصدار الحالي {VERSION}", bool(s["check_updates"]),
          lambda: m.act.toggle("check_updates")),
     )
-    c.rrect(x, y, w, 8 + 54 * len(rows), 12, fill=th.card, stroke=th.line)
+    rh = 47
+    c.rrect(x, y, w, 8 + rh * len(rows), 12, fill=th.card, stroke=th.line)
     for i, (key, title, sub, on, action) in enumerate(rows):
-        switch_row(c, ui, th, key, x, y + 4 + i * 54, w, 54, title, sub, on, action)
+        switch_row(c, ui, th, key, x, y + 4 + i * rh, w, rh, title, sub, on, action)
         if i:
-            c.rrect(x + 16, y + 4 + i * 54, w - 32, 1, 0.1, fill=th.line)
+            c.rrect(x + 16, y + 4 + i * rh, w - 32, 1, 0.1, fill=th.line)
 
 
 # --------------------------------------------------------------------------- occasions

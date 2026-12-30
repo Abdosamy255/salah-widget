@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from ctypes import byref, c_void_p, wintypes
 from datetime import datetime
 import json
@@ -205,6 +206,7 @@ class WidgetWindow(win.GlassWindow):
         self.app.show_menu()
 
     def on_dpi_changed(self, scale, suggested) -> None:
+        scale = self.app.widget_scale(self.app.current_monitor()[0], scale, self.h)
         if self._morph or scale == self.scale:
             return
         self.resize_canvas(self.w, self.h, scale)
@@ -212,7 +214,21 @@ class WidgetWindow(win.GlassWindow):
                                 win.SWP_NOZORDER | win.SWP_NOACTIVATE)
         self.refresh()
 
+    def apply_size(self) -> None:
+        area, monitor = self.app.current_monitor()
+        r = self.rect()
+        self.resize_canvas(self.w, self.h, self.app.widget_scale(area, monitor, self.h))
+        w, h = self.canvas.pw, self.canvas.ph
+        x = r.left if r.left + r.right < area.left + area.right else r.right - w
+        x, y = max(area.left, min(x, area.right - w)), max(area.top, min(r.top, area.bottom - h))
+        win.user32.SetWindowPos(self.hwnd, None, x, y, w, h, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+        self.app.settings["pos_x"], self.app.settings["pos_y"] = x, y
+
     def on_message(self, hwnd, msg, wparam, lparam):
+        if msg == win.WM_MOUSEWHEEL and wparam & 0x8:  # with Ctrl held
+            up = ctypes.c_short(wparam >> 16 & 0xFFFF).value > 0
+            self.app.set_size(float(self.app.settings["widget_size"]) + (0.05 if up else -0.05))
+            return 0
         if msg == win.WM_TIMER and wparam == MOVE_TIMER and self._morph:
             self._morph_step()
             return 0
@@ -557,11 +573,16 @@ class App:
         if isinstance(x, int) and isinstance(y, int):
             found = win.monitor_info(x + 60, y + 30, nearest=False)
             if found:
-                area, scale = found  # keep the whole card inside the screen
+                area, scale = found[0], self.widget_scale(*found, h)  # keep the whole card inside the screen
                 return (max(area.left, min(x, area.right - round(views.WIDGET_W * scale))),
                         max(area.top, min(y, area.bottom - round(h * scale))), scale)
         work, scale = win.monitor_info(0, 0)
+        scale = self.widget_scale(work, scale, h)
         return work.right - round((views.WIDGET_W + 24) * scale), work.top + round(24 * scale), scale
+
+    def widget_scale(self, area, monitor: float, h: float) -> float:
+        """Canvas scale of the widget: the monitor's, times the size the user chose, if that fits."""
+        return min(monitor * float(self.settings["widget_size"]), (area.bottom - area.top) / h)
 
     def make_widget(self) -> None:
         self.widget = WidgetWindow(self)
@@ -637,6 +658,16 @@ class App:
 
     def set_glass(self, value: float) -> None:
         self.put("glass", round(value, 2))
+
+    def set_size(self, value: float) -> None:
+        """Resize the widget; its top stays, and the side nearest to the edge of the screen."""
+        value = round(max(views.SIZE_MIN, min(views.SIZE_MAX, value)) * 20) / 20  # steps of 5%
+        if value == self.settings["widget_size"] or (self.widget and self.widget._morph):
+            return
+        self.settings["widget_size"] = value
+        if self.widget:
+            self.widget.apply_size()
+        self.put("widget_size", value)
 
     def set_city(self, name: str) -> None:
         self.settings["lat"], self.settings["lng"] = CITIES[name]
@@ -864,7 +895,7 @@ class App:
         act = SimpleNamespace(
             close=dialog.destroy, set_tab=_set_tab,
             **{n: getattr(self, n) for n in (
-                "put", "toggle", "set_city", "set_glass", "detect", "test_prayer", "show_dhikr",
+                "put", "toggle", "set_city", "set_glass", "set_size", "detect", "test_prayer", "show_dhikr",
                 "show_dua", "copy_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
                 "toggle_compact", "toggle_topmost", "toggle_startup", "choose_voice", "stop_sound")})
         return SimpleNamespace(

@@ -543,6 +543,38 @@ class TestWholeApp(unittest.TestCase):
             self.assertIsNone(getattr(a, name))
         self.assertTrue(self.saved()["theme"])
 
+    def test_widget_grows_and_shrinks(self) -> None:
+        from salah_ui import views
+        from salah_ui.qt import QtCore, QtGui
+
+        a = self.app
+        a.settings["compact"] or a.toggle_compact()  # small enough for the screen of any test machine
+        self.wait(0.4)
+        right = a.widget.geometry().right()
+        for size in (1.6, 0.7, 1.2):
+            a.set_size(size)
+            self.wait()
+            self.assertAlmostEqual(a.widget.width(), views.WIDGET_W * size, delta=1)
+            self.assertAlmostEqual(a.widget.height(), views.COMPACT_H * size, delta=1)
+            self.assertAlmostEqual(a.widget.geometry().right(), right, delta=1)  # it sat at the right edge
+            self.assertAlmostEqual(a.widget.canvas.pw, a.widget.width() * a.widget.devicePixelRatioF(), delta=2)
+            a.tick()
+        self.press(a.widget, "settings")  # the buttons are where they are drawn
+        self.assertIsNotNone(a.settings_win)
+        a.settings_win.destroy_window()
+        middle = QtCore.QPointF(20, 20)
+        for delta, size in ((120, 1.25), (-120, 1.2)):
+            _qt.sendEvent(a.widget, QtGui.QWheelEvent(
+                middle, a.widget.mapToGlobal(middle), QtCore.QPoint(), QtCore.QPoint(0, delta),
+                QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.ControlModifier,
+                QtCore.Qt.ScrollPhase.NoScrollPhase, False))
+            self.assertEqual(a.settings["widget_size"], size)
+        a.toggle_compact()
+        self.wait(0.4)
+        self.assertAlmostEqual(a.widget.height(), views.WIDGET_H * a.widget.fit, delta=1)
+        a.quit()
+        self.assertEqual(self.saved()["widget_size"], 1.2)
+
     def test_compact_hide_and_show(self) -> None:
         a = self.app
         compact = a.settings["compact"]

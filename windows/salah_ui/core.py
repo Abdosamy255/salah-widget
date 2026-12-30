@@ -419,6 +419,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "compact": False,
     "theme": "emerald",
     "glass": 0.78,
+    "widget_size": 1.0,
     "alert_adhan": True,
     "alert_pre_10m": True,
     "alert_sound": True,
@@ -451,7 +452,7 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
         pass
     # A hand-edited or damaged value falls back to its default instead of crashing.
     for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0),
-                           ("adhan_volume", 0.1, 1.0)):
+                           ("adhan_volume", 0.1, 1.0), ("widget_size", 0.7, 1.6)):
         kind = type(DEFAULT_SETTINGS[key])
         try:
             cfg[key] = kind(max(low, min(high, kind(cfg[key]))))

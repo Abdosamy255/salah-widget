@@ -74,6 +74,7 @@ class GlassWindow(QtWidgets.QWidget):
     """Frameless translucent window whose content is a Canvas."""
 
     drag_header = 0.0  # logical height of the strip that moves the window
+    fit = 1.0          # size on the screen compared to the size the view was designed for
 
     def __init__(self, app: "App", title: str, w: float, h: float, flags) -> None:
         super().__init__(None, flags | CARD)
@@ -84,8 +85,8 @@ class GlassWindow(QtWidgets.QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
-        self.setFixedSize(round(w), round(h))
-        self.canvas = Canvas(w, h, self.devicePixelRatioF())
+        self.setFixedSize(round(w * self.fit), round(h * self.fit))
+        self.canvas = Canvas(w, h, self.devicePixelRatioF() * self.fit)
         self._anim = _timer(self, self.refresh)
         self._grab: QtCore.QPoint | None = None   # pointer offset while the window is dragged
         self._pressed_at = QtCore.QPoint()
@@ -97,7 +98,7 @@ class GlassWindow(QtWidgets.QWidget):
 
     def fit_canvas(self) -> None:
         """A new canvas when the size or the display scale changed."""
-        scale = self.devicePixelRatioF()
+        scale = self.devicePixelRatioF() * self.fit
         if (self.canvas.w, self.canvas.h, self.canvas.scale) != (self.w, self.h, scale):
             self.canvas.close()
             self.canvas = Canvas(self.w, self.h, scale)
@@ -118,14 +119,23 @@ class GlassWindow(QtWidgets.QWidget):
         painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
         painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceOver)
         brush = QtGui.QBrush(self.canvas.img)
-        k = 1 / self.canvas.scale
+        k = self.fit / self.canvas.scale
         brush.setTransform(QtGui.QTransform.fromScale(k, k))
         painter.setBrush(brush)  # the picture fills a rounded card, so its corners are smooth
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QtCore.QRectF(self.rect()), views.RADIUS, views.RADIUS)
+        painter.drawRoundedRect(QtCore.QRectF(self.rect()), views.RADIUS * self.fit, views.RADIUS * self.fit)
         painter.end()
 
     # ---- mouse
+    def event(self, e) -> bool:
+        if self.fit != 1.0 and e.type() in (QtCore.QEvent.Type.MouseMove, QtCore.QEvent.Type.MouseButtonPress,
+                                            QtCore.QEvent.Type.MouseButtonDblClick,
+                                            QtCore.QEvent.Type.MouseButtonRelease):
+            p = e.position() / self.fit
+            kind = QtCore.QEvent.Type(e.type())  # a plain number in PyQt 6.2
+            e = QtGui.QMouseEvent(kind, p, e.globalPosition(), e.button(), e.buttons(), e.modifiers())
+        return super().event(e)
+
     def _hover(self, x: float, y: float) -> None:
         region = self.ui.at(x, y)
         hot = region.id if region else None
@@ -226,8 +236,9 @@ class GlassWindow(QtWidgets.QWidget):
 
 class WidgetWindow(GlassWindow):
     def __init__(self, app: "App") -> None:
-        compact = bool(app.settings["compact"])
-        super().__init__(app, "مواقيت الصلاة", views.WIDGET_W, views.COMPACT_H if compact else views.WIDGET_H,
+        h = views.COMPACT_H if app.settings["compact"] else views.WIDGET_H
+        self.fit = app.widget_fit(app.current_screen().availableGeometry(), h)
+        super().__init__(app, "مواقيت الصلاة", views.WIDGET_W, h,
                          Window.Tool | Window.WindowDoesNotAcceptFocus | widget_layer(bool(app.settings["always_on_top"])))
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._base: Canvas | None = None
@@ -267,14 +278,15 @@ class WidgetWindow(GlassWindow):
     def tick(self) -> None:
         if self._morph:
             return
-        if self._base is None or self._key() != self._base_key or self.canvas.scale != self.devicePixelRatioF():
+        if self._base is None or self._key() != self._base_key or self.canvas.scale != self.devicePixelRatioF() * self.fit:
             self.refresh()
             return
         m = self._model()
         x, y, w, h = views.dynamic_rect(m.compact)
         self.canvas.copy_from(self._base, x, y, w, h)
         views.draw_widget_dynamic(self.canvas, m)
-        self.update(QtCore.QRectF(x, y, w, h).toAlignedRect())
+        k = self.fit
+        self.update(QtCore.QRectF(x * k, y * k, w * k, h * k).toAlignedRect())
 
     # ---- full <-> compact: the height glides while the two layouts cross-fade
     def morph(self) -> None:
@@ -305,7 +317,7 @@ class WidgetWindow(GlassWindow):
         e = 1 - (1 - t) ** 3
         self.canvas.copy_from(old, 0, 0, self.w, max(from_h, new_h))
         self.canvas.mix_from(target, e)
-        self.setFixedSize(round(self.w), round(from_h + (new_h - from_h) * e))
+        self.setFixedSize(round(self.w * self.fit), round((from_h + (new_h - from_h) * e) * self.fit))
         self.update()
         if t >= 1:
             self._morph_timer.stop()
@@ -329,6 +341,23 @@ class WidgetWindow(GlassWindow):
         if not show:
             self._fade.finished.connect(self.hide)
         self._fade.start()
+
+    # ---- size
+    def apply_size(self) -> None:
+        area, r = self.app.current_screen().availableGeometry(), self.geometry()
+        self.fit = self.app.widget_fit(area, self.h)
+        w, h = round(self.w * self.fit), round(self.h * self.fit)
+        x = r.x() if r.center().x() < area.center().x() else r.x() + r.width() - w
+        x = max(area.left(), min(x, area.right() + 1 - w))
+        y = max(area.top(), min(r.y(), area.bottom() + 1 - h))
+        self.setFixedSize(w, h)
+        self.move(x, y)
+        self.app.settings["pos_x"], self.app.settings["pos_y"] = x, y
+
+    def wheelEvent(self, event) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier and event.angleDelta().y():
+            step = 0.05 if event.angleDelta().y() > 0 else -0.05
+            self.app.set_size(float(self.app.settings["widget_size"]) + step)
 
     # ---- moving
     def may_drag(self, y: float) -> bool:
@@ -356,7 +385,6 @@ class Dialog(GlassWindow):
         area = app.current_screen().availableGeometry()
         self.fit = min(1.0, area.height() * 0.97 / h)  # a small screen shows the whole window, smaller
         super().__init__(app, title, w, h, Window.Dialog if app.widget_covers_dialogs() else Window.Window)
-        self.setFixedSize(round(w * self.fit), round(h * self.fit))
         x = area.x() + (area.width() - self.width()) // 2
         other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win
         if other:  # sit beside the window that is already open
@@ -367,27 +395,6 @@ class Dialog(GlassWindow):
         self.stay_above_widget()
         self.refresh()
         self.bring_to_front()
-
-    def fit_canvas(self) -> None:
-        scale = self.devicePixelRatioF() * self.fit
-        if self.canvas.scale != scale:
-            self.canvas.close()
-            self.canvas = Canvas(self.w, self.h, scale)
-
-    def paintEvent(self, event) -> None:
-        # The canvas is already drawn at the fitted scale: one canvas pixel is one screen pixel.
-        real, self.canvas.scale = self.canvas.scale, self.devicePixelRatioF()
-        super().paintEvent(event)
-        self.canvas.scale = real
-
-    def event(self, e) -> bool:
-        if self.fit != 1.0 and e.type() in (QtCore.QEvent.Type.MouseMove, QtCore.QEvent.Type.MouseButtonPress,
-                                            QtCore.QEvent.Type.MouseButtonDblClick,
-                                            QtCore.QEvent.Type.MouseButtonRelease):
-            p = e.position() / self.fit
-            kind = QtCore.QEvent.Type(e.type())  # a plain number in PyQt 6.2
-            e = QtGui.QMouseEvent(kind, p, e.globalPosition(), e.button(), e.buttons(), e.modifiers())
-        return super().event(e)
 
     def stay_above_widget(self) -> None:
         """Without this the widget lies over the dialog where the two overlap."""
@@ -792,10 +799,15 @@ class App(QtCore.QObject):
             screen = QtGui.QGuiApplication.screenAt(QtCore.QPoint(x + 60, y + 30))
             if screen:  # keep the whole card inside the screen
                 area = screen.availableGeometry()
-                return QtCore.QPoint(max(area.left(), min(x, area.right() + 1 - views.WIDGET_W)),
-                                     max(area.top(), min(y, area.bottom() + 1 - round(h))))
+                fit = self.widget_fit(area, h)
+                return QtCore.QPoint(max(area.left(), min(x, area.right() + 1 - round(views.WIDGET_W * fit))),
+                                     max(area.top(), min(y, area.bottom() + 1 - round(h * fit))))
         area = QtGui.QGuiApplication.primaryScreen().availableGeometry()
-        return QtCore.QPoint(area.right() + 1 - views.WIDGET_W - 24, area.top() + 24)
+        return QtCore.QPoint(area.right() + 1 - round(views.WIDGET_W * self.widget_fit(area, h)) - 24, area.top() + 24)
+
+    def widget_fit(self, area: QtCore.QRect, h: float) -> float:
+        """The size the user chose, or the largest one that this screen can show."""
+        return min(float(self.settings["widget_size"]), area.height() / h)
 
     def make_widget(self) -> None:
         self.widget = WidgetWindow(self)
@@ -881,6 +893,16 @@ class App(QtCore.QObject):
 
     def set_glass(self, value: float) -> None:
         self.put("glass", round(value, 2))
+
+    def set_size(self, value: float) -> None:
+        """Resize the widget; its top stays, and the side nearest to the edge of the screen."""
+        value = round(max(views.SIZE_MIN, min(views.SIZE_MAX, value)) * 20) / 20  # steps of 5%
+        if value == self.settings["widget_size"] or (self.widget and self.widget._morph):
+            return
+        self.settings["widget_size"] = value
+        if self.widget:
+            self.widget.apply_size()
+        self.put("widget_size", value)
 
     def set_city(self, name: str) -> None:
         self.settings["lat"], self.settings["lng"] = CITIES[name]
@@ -1116,7 +1138,7 @@ class App(QtCore.QObject):
         act = SimpleNamespace(
             close=dialog.destroy_window, set_tab=_set_tab,
             **{n: getattr(self, n) for n in (
-                "put", "toggle", "set_city", "set_glass", "detect", "test_prayer", "show_dhikr",
+                "put", "toggle", "set_city", "set_glass", "set_size", "detect", "test_prayer", "show_dhikr",
                 "show_dua", "copy_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
                 "toggle_compact", "toggle_topmost", "toggle_startup", "choose_voice", "stop_sound")})
         return SimpleNamespace(
