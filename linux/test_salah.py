@@ -505,6 +505,24 @@ class TestWholeApp(unittest.TestCase):
         self.wait(0.3)
         self.assertTrue(a.widget.isVisible())
 
+    def test_widget_layer_on_each_desktop(self) -> None:
+        from unittest import mock
+
+        from salah_ui.app import Window, widget_layer
+
+        for desktop, layer in (("ubuntu:GNOME", Window.Widget), ("GNOME", Window.Widget),
+                               ("KDE", Window.WindowStaysOnBottomHint), ("X-Cinnamon", Window.WindowStaysOnBottomHint),
+                               ("XFCE", Window.WindowStaysOnBottomHint)):
+            with mock.patch.dict(os.environ, XDG_CURRENT_DESKTOP=desktop):
+                self.assertEqual(widget_layer(False), layer, desktop)
+                self.assertEqual(widget_layer(True), Window.WindowStaysOnTopHint)
+                self.app.open_duas()
+                self.wait()
+                parent = self.app.duas_win.windowHandle().transientParent()
+                self.assertEqual(parent is not None, "GNOME" in desktop, desktop)
+                self.app.duas_win.destroy_window()
+                self.wait()
+
     def test_adhkar_progress_survives_a_restart(self) -> None:
         a = self.app
         a.tap_adhkar(True, 0)

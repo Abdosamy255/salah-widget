@@ -43,6 +43,22 @@ UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000
 CARD = Window.FramelessWindowHint | Window.NoDropShadowWindowHint
 
 
+def on_gnome() -> bool:
+    return "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
+
+
+def widget_layer(on_top: bool):
+    """The window flag that decides where the widget sits among other windows."""
+    if on_top:
+        return Window.WindowStaysOnTopHint
+    # GNOME shows the desktop icons in a see-through window over the whole screen. A window that
+    # stays at the bottom lies under it there: still visible, but every click goes to the icons.
+    # As an ordinary window the widget lies above the icons, and other windows still cover it.
+    if on_gnome():
+        return Window.Widget
+    return Window.WindowStaysOnBottomHint
+
+
 def _timer(owner, callback, single: bool = True) -> QtCore.QTimer:
     timer = QtCore.QTimer(owner)
     timer.setSingleShot(single)
@@ -208,9 +224,8 @@ class GlassWindow(QtWidgets.QWidget):
 class WidgetWindow(GlassWindow):
     def __init__(self, app: "App") -> None:
         compact = bool(app.settings["compact"])
-        layer = Window.WindowStaysOnTopHint if app.settings["always_on_top"] else Window.WindowStaysOnBottomHint
         super().__init__(app, "مواقيت الصلاة", views.WIDGET_W, views.COMPACT_H if compact else views.WIDGET_H,
-                         Window.Tool | Window.WindowDoesNotAcceptFocus | layer)
+                         Window.Tool | Window.WindowDoesNotAcceptFocus | widget_layer(bool(app.settings["always_on_top"])))
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._base: Canvas | None = None
         self._base_key = None
@@ -337,7 +352,7 @@ class Dialog(GlassWindow):
         self.view, self.tab = view, tab
         area = app.current_screen().availableGeometry()
         self.fit = min(1.0, area.height() * 0.97 / h)  # a small screen shows the whole window, smaller
-        super().__init__(app, title, w, h, Window.Window)
+        super().__init__(app, title, w, h, Window.Dialog if app.widget_covers_dialogs() else Window.Window)
         self.setFixedSize(round(w * self.fit), round(h * self.fit))
         x = area.x() + (area.width() - self.width()) // 2
         other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win
@@ -346,6 +361,7 @@ class Dialog(GlassWindow):
             left = r.left() - 16 - self.width()
             x = left if left >= area.left() else min(r.right() + 16, area.right() - self.width())
         self.move(x, area.y() + (area.height() - self.height()) // 2)
+        self.stay_above_widget()
         self.refresh()
         self.bring_to_front()
 
@@ -370,7 +386,15 @@ class Dialog(GlassWindow):
             e = QtGui.QMouseEvent(kind, p, e.globalPosition(), e.button(), e.buttons(), e.modifiers())
         return super().event(e)
 
+    def stay_above_widget(self) -> None:
+        """Without this the widget lies over the dialog where the two overlap."""
+        widget = self.app.widget
+        if widget and self.app.visible and self.app.widget_covers_dialogs():
+            self.winId(), widget.winId()  # makes sure both have a window handle
+            self.windowHandle().setTransientParent(widget.windowHandle())
+
     def bring_to_front(self) -> None:
+        self.stay_above_widget()
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -708,6 +732,14 @@ class App(QtCore.QObject):
         self.widget.refresh()
         if self.visible:
             self.widget.fade(True)
+        for dialog in (self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win):
+            if dialog and self.visible and self.widget_covers_dialogs():
+                dialog.hide()  # the window manager reads the new relation when the window appears
+                dialog.bring_to_front()
+
+    def widget_covers_dialogs(self) -> bool:
+        """True where the widget is not kept below every other window."""
+        return on_gnome() or bool(self.settings["always_on_top"])
 
     def widget_closed(self, widget) -> None:
         """Closed from outside, by the window manager for example: same as hiding it."""
