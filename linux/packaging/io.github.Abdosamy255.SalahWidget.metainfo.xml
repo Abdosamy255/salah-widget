@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.Abdosamy255.SalahWidget</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Salah Widget</name>
+  <name xml:lang="ar">مواقيت الصلاة والأذكار</name>
+  <summary>Prayer times, adhkar and duas on the desktop</summary>
+  <summary xml:lang="ar">مواقيت الصلاة والأذكار والأدعية على سطح المكتب</summary>
+  <developer id="io.github.abdosamy255"><name>Abdelrhman Samy</name></developer>
+  <description>
+    <p>A light desktop widget with the prayer times of your city, a countdown to the next prayer, morning and evening adhkar with counters, selected duas and the coming Islamic occasions.</p>
+    <p xml:lang="ar">ويدجت خفيف لسطح المكتب فيه مواقيت الصلاة في مدينتك وعدّ تنازلي للصلاة القادمة، وأذكار الصباح والمساء بالعدّاد، وأدعية مختارة، والمناسبات الإسلامية القادمة.</p>
+  </description>
+  <launchable type="desktop-id">salah-widget.desktop</launchable>
+  <url type="homepage">https://salah-widget.vercel.app/</url>
+  <url type="bugtracker">https://github.com/Abdosamy255/salah-widget/issues</url>
+  <screenshots>
+    <screenshot type="default"><image>https://salah-widget.vercel.app/images/themes.png</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="1.1.0" date="2026-12-30"/></releases>
+</component>

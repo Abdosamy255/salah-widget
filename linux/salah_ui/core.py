@@ -25,6 +25,9 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 LOG_PATH = os.path.join(DATA_DIR, "salah_widget.log")
 ICON_SVG_PATH = os.path.join(APP_DIR, "salah-widget.svg")
 AUTOSTART_PATH = os.path.join(XDG_CONFIG_HOME, "autostart", "salah-widget.desktop")
+# Installed from the .deb: the app belongs to the system and is started through its command.
+LAUNCHER = "/usr/bin/salah-widget"
+PACKAGED = APP_DIR == "/usr/share/salah-widget"
 STARTUP_LABEL = "التشغيل مع بداية الجهاز"
 
 AZKAR_LIST: tuple[tuple[str, str], ...] = (
@@ -373,12 +376,13 @@ def log_msg(msg: str) -> None:
 # ---------------------------------------------------------------------------
 def app_command() -> list[str]:
     """How to start this app again, with the Python (or venv) that runs it now."""
-    return [sys.executable, APP_SCRIPT]
+    return [LAUNCHER] if PACKAGED else [sys.executable, APP_SCRIPT]
 
 
 def desktop_entry() -> str:
     """The launcher file, used for the app menu, the desktop icon and autostart."""
     command = " ".join(f'"{part}"' for part in app_command())
+    icon = "salah-widget" if PACKAGED else ICON_SVG_PATH
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -387,8 +391,9 @@ def desktop_entry() -> str:
         "Name[ar]=مواقيت الصلاة والأذكار\n"
         "Comment=Islamic prayer times, adhkar and duas on the desktop\n"
         "Comment[ar]=مواقيت الصلاة والأذكار والأدعية على سطح المكتب\n"
+        f"TryExec={app_command()[0]}\n"  # ignored by the desktop once the app is removed
         f"Exec={command}\n"
-        f"Icon={ICON_SVG_PATH}\n"
+        f"Icon={icon}\n"
         "Terminal=false\n"
         "Categories=Utility;\n"
         "StartupNotify=false\n"

@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Salah Widget
+Name[ar]=مواقيت الصلاة والأذكار
+GenericName=Prayer Times
+GenericName[ar]=مواقيت الصلاة
+Comment=Islamic prayer times, adhkar and duas on the desktop
+Comment[ar]=مواقيت الصلاة والأذكار والأدعية على سطح المكتب
+Exec=/usr/bin/salah-widget
+Icon=salah-widget
+Terminal=false
+Categories=Utility;
+Keywords=prayer;salah;adhkar;dua;islam;صلاة;أذكار;أدعية;
+StartupNotify=false

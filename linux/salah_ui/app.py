@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import os
 import random
 import signal
 import subprocess
@@ -20,7 +21,7 @@ from prayer_times import (
 
 from . import views
 from .core import (
-    DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, adhkar_day, app_command,
+    DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, PACKAGED, SETTINGS_PATH, STARTUP_LABEL, adhkar_day, app_command,
     compute_prayer_progress, dump_adhkar_progress, finished_count, is_evening_period, is_startup_enabled,
     load_adhkar_progress, load_settings, log_msg, play_gentle_chime, reading_seconds, reminder_pool,
     save_settings, send_system_notification, set_startup_enabled,
@@ -472,7 +473,11 @@ class App(QtCore.QObject):
     def __init__(self, qt_app, start_hidden: bool = False) -> None:
         super().__init__()
         self.qt_app = qt_app
+        first_run = not os.path.exists(SETTINGS_PATH)
         self.settings = load_settings()
+        if first_run and PACKAGED:  # install.sh does this itself; a package cannot do it per user
+            set_startup_enabled(True)
+            save_settings(self.settings)
         self.theme = get_theme(self.settings["theme"])
         self.notified: set[str] = set()
         self.widget: WidgetWindow | None = None
