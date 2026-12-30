@@ -59,7 +59,7 @@
 
 لإزالته: من نفس برنامج التثبيت، أو كليك يمين على أيقونته في قائمة البرامج.
 
-**باقي التوزيعات (Fedora و Arch و openSUSE):** حمّل [SalahWidget-Linux.zip](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip) وفك ضغطه، وبعدها افتح Terminal جوه الفولدر ونفّذ:
+**باقي التوزيعات (Fedora و Arch و openSUSE):** حمّل [ملفات المشروع zip](https://github.com/Abdosamy255/salah-widget/archive/refs/heads/main.zip) وفك ضغطها، وبعدها افتح Terminal جوه فولدر `linux` ونفّذ:
 
 </div>
 
