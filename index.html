@@ -138,6 +138,9 @@
       font-weight: 600;
       opacity: 0.85;
     }
+    .hero p.downloads { font-size: 1rem; color: var(--text); margin-bottom: 16px; }
+    .hero p.downloads b { color: var(--gold); font-size: 1.25rem; }
+    .hero p.downloads small { color: var(--sub); }
     .hero p.other { font-size: 0.92rem; margin-bottom: 18px; }
     a { color: var(--accent); }
     .meta-pills {
@@ -308,6 +311,8 @@
 
         <p class="other">عندك Fedora أو Arch؟ حمّل <a href="https://github.com/Abdosamy255/salah-widget/archive/refs/heads/main.zip">نسخة zip لباقي التوزيعات</a></p>
 
+        <p class="downloads" id="downloads" hidden></p>
+
         <div class="meta-pills">
           <span>حوالي 40 MB رام على Windows</span>
           <span>المواقيت تتحسب بدون إنترنت</span>
@@ -390,6 +395,31 @@
   </div>
 
   <script>
+    // Download counter: the numbers GitHub keeps for the files of every release.
+    // The line stays hidden when they cannot be read.
+    (async function () {
+      const times = (n) => {
+        const tail = n % 100;
+        if (n === 1) return "مرة واحدة";
+        if (n === 2) return "مرتين";
+        return `<b>${n.toLocaleString("en")}</b> ${tail >= 3 && tail <= 10 ? "مرات" : "مرة"}`;
+      };
+      try {
+        const answer = await fetch("https://api.github.com/repos/Abdosamy255/salah-widget/releases?per_page=100");
+        if (!answer.ok) return;
+        let windows = 0, linux = 0;
+        for (const release of await answer.json())
+          for (const file of release.assets) {
+            if (file.name.endsWith(".exe")) windows += file.download_count;
+            else if (/\.(deb|zip)$/.test(file.name)) linux += file.download_count;
+          }
+        if (!(windows + linux)) return;
+        const line = document.getElementById("downloads");
+        line.innerHTML = `تم تحميله ${times(windows + linux)} <small>(Windows: ${windows} · Linux: ${linux})</small>`;
+        line.hidden = false;
+      } catch {}
+    })();
+
     function copyLinuxCmd(btn) {
       const txt = document.getElementById("linux-cmd").textContent;
       navigator.clipboard.writeText(txt).then(() => {

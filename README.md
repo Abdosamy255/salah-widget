@@ -8,6 +8,7 @@
 
 </div>
 
+<p align="center"><img src="https://img.shields.io/github/downloads/Abdosamy255/salah-widget/total?label=downloads&color=2ea043" alt="عدد مرات التحميل" /></p>
 <p align="center"><img src="preview.png" width="300" alt="ويدجت مواقيت الصلاة" /></p>
 
 <div dir="rtl">
