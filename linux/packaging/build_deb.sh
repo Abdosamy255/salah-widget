@@ -11,10 +11,12 @@ trap 'rm -rf "$ROOT"' EXIT
 chmod 755 "$ROOT"
 
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/salah-widget/salah_ui/fonts" \
+  "$ROOT/usr/share/salah-widget/salah_ui/sounds" \
   "$ROOT/usr/share/doc/salah-widget"
-install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/updates.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
+install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/updates.py "$SRC"/adhan.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
 install -m 644 "$SRC"/salah_ui/*.py "$ROOT/usr/share/salah-widget/salah_ui/"
 install -m 644 "$SRC"/salah_ui/fonts/* "$ROOT/usr/share/salah-widget/salah_ui/fonts/"
+install -m 644 "$SRC"/salah_ui/sounds/* "$ROOT/usr/share/salah-widget/salah_ui/sounds/"
 install -Dm 644 "$HERE/salah-widget.desktop" "$ROOT/usr/share/applications/salah-widget.desktop"
 install -Dm 644 "$SRC/salah-widget.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/salah-widget.svg"
 install -Dm 644 "$HERE/io.github.Abdosamy255.SalahWidget.metainfo.xml" \
@@ -37,7 +39,7 @@ Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$ROOT/usr" | cut -f1)
 Depends: python3 (>= 3.9), python3-pyqt6
-Recommends: pipewire-bin | pulseaudio-utils | alsa-utils, libnotify-bin
+Recommends: pulseaudio-utils | pipewire-bin | alsa-utils, mpg123, libnotify-bin
 Homepage: https://salah-widget.vercel.app/
 Description: Islamic prayer times, adhkar and duas on the desktop
  A light desktop widget with the prayer times of your city, a countdown to the

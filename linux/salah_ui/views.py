@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from datetime import datetime
 import math
+import os
 
 from prayer_times import (
     CITIES, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
 )
 
+from adhan import OWN, VOICES
 from updates import OFFER, VERSION
 
 from .core import DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
@@ -152,6 +154,19 @@ def segmented(c, ui, th, id, x, y, w, h, options, index, choose, size=12.0) -> N
         c.text(label, cx + cell / 2, y + h / 2 + size * 0.36, size,
                th.on_accent if selected else th.sub, "s", "c")
         focus_ring(c, ui, th, rid, cx + 1, y + 4, cell - 2, h - 8, 5)
+
+
+def slider(c, ui, th, id, x, y, w, value, low, high, choose) -> None:
+    """A track that fills from the right; ``y`` is its middle."""
+    ui.region(id, x - 10, y - 17, w + 20, 34,
+              drag=lambda px: choose(low + (high - low) * max(0.0, min(1.0, (x + w - px) / w))),
+              step=lambda d: choose(max(low, min(high, value + 0.05 * d))))
+    knob = x + w * (1 - (value - low) / (high - low))
+    c.rrect(x, y - 2, w, 4, 2, fill=th.track)
+    c.rrect(knob, y - 2, x + w - knob, 4, 2, fill=th.accent)
+    c.circle(knob, y, 8.5, fill=th.accent)
+    c.circle(knob, y, 3.6 + 1.2 * ui.hover(id), fill=th.on_accent)
+    focus_ring(c, ui, th, id, x - 8, y - 13, w + 16, 26, 8)
 
 
 def section(c, th, title, right, y) -> None:
@@ -339,7 +354,8 @@ def _compact_dynamic(c, m) -> None:
 
 
 # --------------------------------------------------------------------------- settings
-TABS = ("الموقع والمواقيت", "التنبيهات والأذكار", "المظهر والتشغيل")
+TABS = ("المواقيت", "التنبيهات", "صوت الأذان", "المظهر والتشغيل")
+SOUND_TAB = 2
 
 
 def draw_settings(c, ui, m) -> None:
@@ -349,7 +365,7 @@ def draw_settings(c, ui, m) -> None:
     glass(c, th, W, SETTINGS_H, max(0.90, m.glass))
     window_header(c, ui, th, W, "الإعدادات", m.act.close)
     segmented(c, ui, th, "tabs", 20, 58, W - 40, 38, TABS, m.tab, m.act.set_tab)
-    (_settings_location, _settings_alerts, _settings_look)[m.tab](c, ui, m)
+    (_settings_location, _settings_alerts, _settings_sound, _settings_look)[m.tab](c, ui, m)
 
 
 def _settings_location(c, ui, m) -> None:
@@ -418,7 +434,7 @@ def _settings_alerts(c, ui, m) -> None:
     rows = (
         ("alert_adhan", "عند دخول وقت الصلاة", "إشعار على الشاشة وقت الأذان"),
         ("alert_pre_10m", "قبل الأذان بـ 10 دقائق", "تذكير للاستعداد والوضوء"),
-        ("alert_sound", "نغمة هادئة", "صوت قصير مع تنبيهات الصلاة فقط"),
+        ("alert_sound", "نغمة هادئة", "صوت قصير لو النداء الصوتي والأذان مقفولين"),
     )
     for i, (key, title, sub) in enumerate(rows):
         switch_row(c, ui, th, key, x, y + 4 + i * 54, w, 54, title, sub, bool(s[key]),
@@ -426,7 +442,7 @@ def _settings_alerts(c, ui, m) -> None:
         c.rrect(x + 16, y + 4 + (i + 1) * 54, w - 32, 1, 0.1, fill=th.line)
     pill_button(c, ui, th, "test_prayer", x + 16, y + 177, w - 32, 34, "تجربة تنبيه الصلاة", m.act.test_prayer, ic="bell")
 
-    y = 374
+    y = 386
     section(c, th, "الأذكار والأدعية", W - 24, y)
     y += 12
     c.rrect(x, y, w, 236, 12, fill=th.card, stroke=th.line)
@@ -444,6 +460,64 @@ def _settings_alerts(c, ui, m) -> None:
               lambda i: m.act.put("dhikr_interval_min", DHIKR_STEPS[i]))
     c.text("دقيقة", x + 60, y + 144, 12, th.sub)
     pill_button(c, ui, th, "test_dhikr", x + 16, y + 184, w - 32, 34, "اعرض ذكرًا أو دعاءً الآن", m.act.show_dhikr, ic="beads")
+
+
+def _settings_sound(c, ui, m) -> None:
+    th, s, W = m.theme, m.settings, SETTINGS_W
+    x, w = 20, W - 40
+    y = 128
+    section(c, th, "النداء الصوتي", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 116, 12, fill=th.card, stroke=th.line)
+    switch_row(c, ui, th, "voice_alerts", x, y + 4, w, 54, "صوت ينبّهك باسم الصلاة",
+               "«اقترب موعد صلاة المغرب»، ثم «حان الآن موعد أذان المغرب»", bool(s["voice_alerts"]),
+               lambda: m.act.toggle("voice_alerts"))
+    c.rrect(x + 16, y + 58, w - 32, 1, 0.1, fill=th.line)
+    switch_row(c, ui, th, "adhan_fajr", x, y + 58, w, 54, "تشغيل الصوت في الفجر أيضًا",
+               "مقفول في البداية حتى لا يوقظ النائمين", bool(s["adhan_fajr"]), lambda: m.act.toggle("adhan_fajr"))
+
+    y = 284
+    section(c, th, "المؤذن", W - 24, y)
+    c.text("اضغط على الاسم لتسمعه وتختاره", x + 4, y, 11, th.dim, "r", "l")
+    y += 12
+    gap, ch = 8, 46
+    cw = (w - gap) / 2
+    chosen = str(s["adhan_voice"])
+    own = os.path.basename(str(s["adhan_file"]))
+    choices = [("", "بدون أذان", "النداء الصوتي أو النغمة فقط")]
+    for voice, (name, _) in VOICES.items():
+        if m.library.busy == voice:
+            note = f"يتم التنزيل… {m.library.percent}%"
+        elif m.library.failed == voice:
+            note = "تعذّر التنزيل، تأكد من الإنترنت واضغط مرة أخرى"
+        else:
+            note = "جاهز على جهازك" if m.library.have(voice) else "يُنزَّل مرة واحدة من AlAdhan.com"
+        choices.append((voice, name, note))
+    choices.append((OWN, "ملف من جهازك", own if chosen == OWN and own else "أي أذان تحبه بصيغة MP3"))
+    for i, (voice, name, note) in enumerate(choices):
+        cx, cy = x + w - (i % 2 + 1) * cw - (i % 2) * gap, y + (i // 2) * (ch + gap)
+        rid, on = "voice:" + voice, voice == chosen
+        ui.region(rid, cx, cy, cw, ch, lambda voice=voice: m.act.choose_voice(voice))
+        c.rrect(cx, cy, cw, ch, 10, fill=mix(th.active if on else th.card, th.press, ui.hover(rid)),
+                stroke=th.accent if on else th.line, sw=1.6 if on else 1.0)
+        c.circle(cx + cw - 19, cy + ch / 2, 6.5, stroke=th.accent if on else th.dim, sw=1.4)
+        if on:
+            c.circle(cx + cw - 19, cy + ch / 2, 3.4, fill=th.accent)
+        c.text(name, cx + cw - 34, cy + 20, fit(c, name, 12.5, "s", cw - 44), th.text, "s")
+        c.text(note, cx + cw - 34, cy + 36, fit(c, note, 10.5, "r", cw - 44, 8.0), th.sub)
+        focus_ring(c, ui, th, rid, cx, cy, cw, ch, 10)
+
+    y = 522
+    c.rrect(x, y, w, 58, 12, fill=th.card, stroke=th.line)
+    c.text("مستوى الصوت", x + w - 16, y + 33.5, 12.5, th.text, "s")
+    slider(c, ui, th, "adhan_volume", x + 62, y + 29, 230, float(s["adhan_volume"]), 0.1, 1.0,
+           lambda v: m.act.put("adhan_volume", round(v, 2)))
+    c.text(f"{round(float(s['adhan_volume']) * 100)}%", x + 16, y + 33.5, 12, th.sub, "s", "l", rtl=False)
+    y = 594
+    if m.playing:
+        pill_button(c, ui, th, "stop_sound", x, y, w, 38, "إيقاف الصوت", m.act.stop_sound, primary=True, ic="stop", size=12.5)
+    else:
+        pill_button(c, ui, th, "test_sound", x, y, w, 38, "اسمع التنبيه كاملًا كأنه وقت الصلاة", m.act.test_prayer, ic="play", size=12.5)
 
 
 def _settings_look(c, ui, m) -> None:
@@ -475,20 +549,8 @@ def _settings_look(c, ui, m) -> None:
     c.text("كثافة الزجاج", x + w - 16, y + 27, 12.5, th.text, "s")
     c.text("كلما قلّت ظهرت الخلفية", x + w - 16, y + 45, 11, th.sub)
     sx, sw_ = x + 62, 196
-    frac = (m.glass - GLASS_MIN) / (GLASS_MAX - GLASS_MIN)
-
-    def set_glass(px: float) -> None:
-        m.act.set_glass(GLASS_MIN + (GLASS_MAX - GLASS_MIN) * max(0.0, min(1.0, (sx + sw_ - px) / sw_)))
-
-    ui.region("glass", sx - 10, y + 12, sw_ + 20, 34, drag=set_glass,
-              step=lambda d: m.act.set_glass(max(GLASS_MIN, min(GLASS_MAX, m.glass + 0.05 * d))))
-    knob = sx + sw_ * (1 - frac)
-    c.rrect(sx, y + 27, sw_, 4, 2, fill=th.track)
-    c.rrect(knob, y + 27, sx + sw_ - knob, 4, 2, fill=th.accent)
-    c.circle(knob, y + 29, 8.5, fill=th.accent)
-    c.circle(knob, y + 29, 3.6 + 1.2 * ui.hover("glass"), fill=th.on_accent)
+    slider(c, ui, th, "glass", sx, y + 29, sw_, m.glass, GLASS_MIN, GLASS_MAX, m.act.set_glass)
     c.text(f"{round(m.glass * 100)}%", x + 16, y + 33.5, 12, th.sub, "s", "l", rtl=False)
-    focus_ring(c, ui, th, "glass", sx - 8, y + 16, sw_ + 16, 26, 8)
 
     y = 350
     section(c, th, "على سطح المكتب", W - 24, y)
@@ -794,7 +856,7 @@ def toast_layout(c, kind: str, body: str) -> tuple[list[str], float, float, floa
         lines = _balanced(c, body, size, "n", TOAST_W - 44)
         return lines, size, lh, 56 + lh * len(lines) + 14
     size, lh = 12.5, 21.0
-    lines = _wrap(c, body, size, "r", TOAST_W - 96)
+    lines = _wrap(c, body, size, "r", TOAST_W - (170 if kind == "adhan" else 96))
     return lines, size, lh, max(84.0, 52 + lh * len(lines) + 12)
 
 
@@ -818,6 +880,11 @@ def draw_toast(c, th, kind: str, title: str, body: str, icon_name: str) -> None:
     c.text(title, right - 56, base, 15, th.text, "b")
     for i, line in enumerate(lines):
         c.text(line, right - 56, base + 23 + i * lh, size, th.sub)
+    if kind == "adhan":  # a click anywhere on the card stops the sound
+        bx, by = x + 16, y + h / 2 - 17
+        c.rrect(bx, by, 74, 34, 8, fill=th.accent)
+        icon(c, "stop", bx + 58, by + 17, 15, th.on_accent, 1.5)
+        c.text("إيقاف", bx + 46, by + 21.5, 12.5, th.on_accent, "s")
 
 
 # --------------------------------------------------------------------------- app icon

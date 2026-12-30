@@ -138,7 +138,7 @@ class TestAppHelpers(unittest.TestCase):
         windows = os.path.join(os.path.dirname(HERE), "windows")
         if not os.path.isdir(windows):
             self.skipTest("only in the repository")
-        for name in ("prayer_times.py", "updates.py", "test_updates.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
+        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
             with open(os.path.join(HERE, name), "rb") as a, open(os.path.join(windows, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), f"copy {name} to the other version too")
 
@@ -342,7 +342,7 @@ class TestAlerts(unittest.TestCase):
         today = calculate_prayer_times(date(2026, 12, 30), lat, lng, tz_offset_hours=2.0)
         fired: list[tuple[datetime, str]] = []
         app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True})
-        app.prayer_toast = lambda title, body, key: fired.append((app.now, key))
+        app.prayer_toast = lambda title, body, key, kind: fired.append((app.now, key))
         app.now = datetime(2026, 12, 30)
         while app.now.day == 30:  # a whole day at the slowest tick the app uses
             App.check_alerts(app)
@@ -401,6 +401,45 @@ class TestInstallUpdate(unittest.TestCase):
             self.assertEqual(os.listdir(tmp), ["bad.deb"])
 
 
+class TestPlayer(unittest.TestCase):
+    """The real player with stand-ins for the system's programs."""
+
+    def run_player(self, scripts: dict[str, str], action=None):
+        import threading
+        import time
+        from unittest import mock
+
+        from salah_ui.core import Player
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body in scripts.items():
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write(f'#!/bin/sh\necho {name} "$@" >> {tmp}/log\n{body}\n')
+                os.chmod(os.path.join(tmp, name), 0o755)
+            ended, start = threading.Event(), time.monotonic()
+            with mock.patch.dict(os.environ, PATH=tmp + ":/usr/bin:/bin"), \
+                    mock.patch("shutil.which", lambda n: os.path.join(tmp, n) if n in scripts else None):
+                player = Player(ended.set)
+                player.play(["/x/a.mp3", "/x/b.mp3"], 0.5)
+                if action:
+                    time.sleep(0.4)
+                    action(player)
+                self.assertTrue(ended.wait(5))
+            self.assertFalse(player.playing)
+            with open(os.path.join(tmp, "log")) as f:
+                return f.read().splitlines(), time.monotonic() - start
+
+    def test_a_player_that_refuses_the_file_is_followed_by_the_next(self) -> None:
+        log, _ = self.run_player({"paplay": "exit 1", "mpg123": "exit 0"})
+        self.assertEqual([line.split()[0] for line in log], ["paplay", "mpg123"] * 2)
+        self.assertIn("--volume=32768", log[0])
+
+    def test_stop_is_immediate_and_final(self) -> None:
+        log, seconds = self.run_player({"paplay": "exec /bin/sleep 30", "mpv": "exit 0"}, lambda p: p.stop())
+        self.assertEqual(len(log), 1)
+        self.assertLess(seconds, 2)
+
+
 class TestWholeApp(unittest.TestCase):
     """Opens the real app on an empty profile and presses everything that can be pressed."""
 
@@ -414,7 +453,26 @@ class TestWholeApp(unittest.TestCase):
         path = os.path.join(self.tmp.name, "settings.json")
         load, save = app_module.load_settings, app_module.save_settings
         self.saved = lambda: load(path)
+        self.played: list[list[str]] = []
+        case = self
+
+        class SilentPlayer:
+            """Remembers what it should play and never ends by itself."""
+            playing = False
+
+            def __init__(self, post, log) -> None: ...
+
+            def play(self, paths, volume) -> None:
+                self.playing = True
+                case.played.append([os.path.basename(p) for p in paths])
+
+            def stop(self) -> None:
+                self.playing = False
+
         self.patches = [
+            mock.patch.object(app_module, "Player", SilentPlayer),
+            mock.patch.object(app_module, "ADHAN_DIR", os.path.join(self.tmp.name, "adhan")),
+            mock.patch.object(app_module.App, "ask_for_sound_file", lambda _app: ""),
             mock.patch.object(app_module, "load_settings", lambda: load(path)),
             mock.patch.object(app_module, "save_settings", lambda s: save(s, path)),
             mock.patch.object(app_module, "SETTINGS_PATH", path),
@@ -428,6 +486,9 @@ class TestWholeApp(unittest.TestCase):
         for p in self.patches:
             p.start()
         self.app = app_module.App(_qt)
+        self.wait()
+        self.assertEqual(self.app.toast_kind, "notice")  # the invitation to choose a muezzin
+        self.app.toast.close()
         self.wait()
 
     def tearDown(self) -> None:
@@ -462,7 +523,7 @@ class TestWholeApp(unittest.TestCase):
 
     def test_every_button_of_every_window(self) -> None:
         a = self.app
-        for opener, name, tabs in (("settings", "settings_win", 3), ("occasions", "occasions_win", 1),
+        for opener, name, tabs in (("settings", "settings_win", 4), ("occasions", "occasions_win", 1),
                                    ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2)):
             self.press(a.widget, opener)
             window = getattr(a, name)
@@ -544,6 +605,52 @@ class TestWholeApp(unittest.TestCase):
         a.update_changed()
         self.assertFalse(a.widget.ui.get("update").enabled)
         a.updater.state = "idle"
+
+    def test_adhan_from_choice_to_stop(self) -> None:
+        from datetime import datetime as moment
+
+        a = self.app
+        a.settings["alert_sound"] = True
+        a.open_sound_settings()
+        self.press(a.settings_win, "voice:nafees")   # not here yet and the helper fails, as if offline
+        self.wait(0.4)
+        self.assertEqual((a.library.failed, a.library.busy, self.played), ("nafees", "", []))
+        os.makedirs(a.library.folder)
+        open(a.library.path("nafees"), "wb").close()
+        a.library.arrived = "nafees"
+        a.sound_changed()                            # it arrived: played once so the user hears it
+        self.assertEqual(self.played.pop(), ["nafees.mp3"])
+        self.press(a.settings_win, "stop_sound")
+        self.assertFalse(a.player.playing)
+        self.press(a.settings_win, "voice:nafees")   # already here: played at once
+        self.assertEqual(self.played.pop(), ["nafees.mp3"])
+
+        def alert(key: str, seconds: int) -> list:
+            a.stop_sound()
+            a.now = a.today[key] - timedelta(seconds=seconds)
+            a.check_alerts()
+            self.wait()
+            return self.played.pop() if self.played else []
+
+        self.assertEqual(alert("Maghrib", 600), ["pre_Maghrib.ogg"])
+        self.assertEqual(a.toast_kind, "prayer")
+        self.assertEqual(alert("Maghrib", 0), ["now_Maghrib.ogg", "nafees.mp3"])
+        self.assertEqual(a.toast_kind, "adhan")
+        a.show_dhikr(automatic=True)                 # must not cover the stop button
+        self.assertEqual(a.toast_kind, "adhan")
+        self.assertTrue(a._actions["stop_sound"][0].isVisible())
+        a.toast.mouseReleaseEvent(None)              # a click on the card
+        self.wait(0.6)
+        self.assertEqual((a.player.playing, a.toast), (False, None))
+        self.assertFalse(a._actions["stop_sound"][0].isVisible())
+        self.assertEqual(alert("Fajr", 0), [])       # silent until the user allows it
+        a.toggle("adhan_fajr")
+        self.assertEqual(alert("Fajr", 600), ["pre_Fajr.ogg"])
+        a.toggle("voice_alerts")
+        self.assertEqual(alert("Isha", 600), [])
+        self.assertEqual(alert("Isha", 0), ["nafees.mp3"])
+        a.choose_voice("")
+        self.assertEqual(alert("Asr", 0), [])
 
     def test_offline_check_is_quiet_unless_asked(self) -> None:
         a = self.app

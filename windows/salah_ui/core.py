@@ -13,6 +13,7 @@ import threading
 import time
 import winreg
 
+import adhan
 from prayer_times import CITIES, OBLIGATORY_PRAYERS, calculate_prayer_times
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -28,6 +29,9 @@ ICON_PATH = os.path.join(DATA_DIR, "tray.ico")
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_REG_NAME = "SalahDesktopWidget"
 ASSET = "SalahWidget-Windows.exe"  # the file of a release that belongs to this version
+ADHAN_DIR = os.path.join(DATA_DIR, "adhan_audio")
+SOUNDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds")
+SOUND_TYPE = ".mp3"  # what Windows can play without extra parts
 NEW_EXE, OLD_EXE = sys.executable + ".new", sys.executable + ".old"
 STARTUP_LABEL = "التشغيل مع ويندوز"
 
@@ -418,6 +422,12 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "alert_adhan": True,
     "alert_pre_10m": True,
     "alert_sound": True,
+    "voice_alerts": True,    # a voice says which prayer is near and when its time comes
+    "adhan_voice": "",       # an id of adhan.VOICES, adhan.OWN, or "" for no adhan
+    "adhan_file": "",        # the user's own recording, for adhan.OWN
+    "adhan_fajr": False,     # off at first: the computer may be on while the house sleeps
+    "adhan_volume": 0.8,
+    "adhan_offered": False,  # the user was told once that the adhan can be heard
     "dhikr_enabled": True,
     "include_duas_in_dhikr": True,
     "dhikr_interval_min": 20,
@@ -440,7 +450,8 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
     except (OSError, ValueError):
         pass
     # A hand-edited or damaged value falls back to its default instead of crashing.
-    for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0)):
+    for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0),
+                           ("adhan_volume", 0.1, 1.0)):
         kind = type(DEFAULT_SETTINGS[key])
         try:
             cfg[key] = kind(max(low, min(high, kind(cfg[key]))))
@@ -512,22 +523,35 @@ def repair_startup() -> None:
 # ---------------------------------------------------------------------------
 # Updates
 # ---------------------------------------------------------------------------
+def _patiently(action, *args, seconds: float = 8.0, **options):
+    """A virus scanner holds a new file for a moment, and then Windows refuses to move or start it."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return action(*args, **options)
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.25)
+
+
 def replace_running_exe() -> None:
     """Put the downloaded .exe in the place of this one and start it. Windows lets a running
     program be renamed, though not overwritten; the new copy closes this one when it starts."""
     exe = sys.executable
     if os.path.exists(OLD_EXE):
-        os.remove(OLD_EXE)
-    os.rename(exe, OLD_EXE)
+        _patiently(os.remove, OLD_EXE)
+    _patiently(os.rename, NEW_EXE, NEW_EXE)  # wait until it can be moved, while this one is still in place
+    _patiently(os.rename, exe, OLD_EXE)
     try:
-        os.rename(NEW_EXE, exe)
+        _patiently(os.rename, NEW_EXE, exe)
         # Without this the new program would look for its files in the folder of the old one.
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI", "_MEI"))}
-        subprocess.Popen([exe], env=dict(env, PYINSTALLER_RESET_ENVIRONMENT="1"), close_fds=True)
+        _patiently(subprocess.Popen, [exe], env=dict(env, PYINSTALLER_RESET_ENVIRONMENT="1"), close_fds=True)
     except OSError:
         if os.path.exists(exe):
-            os.replace(exe, NEW_EXE)
-        os.rename(OLD_EXE, exe)
+            _patiently(os.replace, exe, NEW_EXE)
+        _patiently(os.rename, OLD_EXE, exe)
         raise
 
 
@@ -577,6 +601,110 @@ def play_gentle_chime() -> None:
         except RuntimeError:
             pass
     threading.Thread(target=_play, daemon=True).start()
+
+
+class Player:
+    """Plays audio files one after the other through Windows' own media player (MCI)."""
+
+    def __init__(self, post, log=lambda text: None) -> None:
+        self.post, self.log = post, log
+        self._stop: threading.Event | None = None
+
+    @property
+    def playing(self) -> bool:
+        return self._stop is not None
+
+    def play(self, paths: list[str], volume: float) -> None:
+        self.stop()
+        self._stop = stop = threading.Event()
+        threading.Thread(target=self._run, args=(list(paths), volume, stop), daemon=True).start()
+
+    def stop(self) -> None:
+        if self._stop:
+            self._stop.set()
+            self._stop = None
+
+    def _run(self, paths: list[str], volume: float, stop: threading.Event) -> None:
+        try:
+            for path in paths:
+                try:
+                    if not stop.is_set():
+                        self._play_file(path, volume, stop)
+                except OSError as exc:  # the next file may still work
+                    self.log(f"Sound: {exc}")
+        finally:
+            if self._stop is stop:
+                self._stop = None
+            self.post()
+
+    _lock = threading.Lock()  # MCI fails when two threads start it at the same moment
+
+    @classmethod
+    def _play_file(cls, path: str, volume: float, stop: threading.Event) -> None:
+        import ctypes
+
+        winmm = ctypes.WinDLL("winmm")
+        alias = f"salah{threading.get_ident()}"  # MCI names belong to the thread that opened them
+
+        def mci(command: str) -> str:
+            answer = ctypes.create_unicode_buffer(256)
+            with cls._lock:
+                code = winmm.mciSendStringW(command, answer, 256, None)
+            if code:
+                winmm.mciGetErrorStringW(code, answer, 256)
+                raise OSError(f"{command}: {answer.value}")
+            return answer.value
+
+        mci(f'open "{path}" type mpegvideo alias {alias}')
+        try:
+            mci(f"setaudio {alias} volume to {round(volume * 1000)}")
+            mci(f"play {alias}")
+            while mci(f"status {alias} mode") == "playing" and not stop.wait(0.2):
+                pass
+        finally:
+            mci(f"close {alias}")
+
+
+def pick_sound_file(owner: int = 0) -> str:
+    """The standard "open file" window. Returns "" when it is cancelled."""
+    import ctypes
+    from ctypes import wintypes
+
+    class OpenFileName(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("owner", wintypes.HWND), ("instance", wintypes.HINSTANCE),
+                    ("filter", wintypes.LPCWSTR), ("custom", wintypes.LPWSTR), ("max_custom", wintypes.DWORD),
+                    ("filter_index", wintypes.DWORD), ("file", wintypes.LPWSTR), ("max_file", wintypes.DWORD),
+                    ("file_title", wintypes.LPWSTR), ("max_title", wintypes.DWORD), ("folder", wintypes.LPCWSTR),
+                    ("title", wintypes.LPCWSTR), ("flags", wintypes.DWORD), ("offset", wintypes.WORD),
+                    ("extension", wintypes.WORD), ("default", wintypes.LPCWSTR), ("data", wintypes.LPARAM),
+                    ("hook", ctypes.c_void_p), ("template", wintypes.LPCWSTR), ("reserved", ctypes.c_void_p),
+                    ("reserved2", wintypes.DWORD), ("flags_ex", wintypes.DWORD)]
+
+    path = ctypes.create_unicode_buffer(1024)
+    kinds = ctypes.create_unicode_buffer("ملفات الصوت\0*.mp3;*.wav;*.wma;*.m4a\0\0")
+    ask = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, max_file=1024, title="اختار ملف الأذان",
+                       flags=0x80000 | 0x1000 | 0x800 | 0x8 | 0x4)  # explorer style, file must exist, keep folder
+    ask.file, ask.filter = ctypes.cast(path, wintypes.LPWSTR), ctypes.cast(kinds, wintypes.LPCWSTR)
+    return path.value if ctypes.WinDLL("comdlg32").GetOpenFileNameW(ctypes.byref(ask)) else ""
+
+
+def adhan_path(settings: dict[str, object], library) -> str:
+    """The recording to play at prayer time, or "" when there is none."""
+    voice = str(settings["adhan_voice"])
+    if voice == adhan.OWN:
+        path = str(settings["adhan_file"])
+        return path if os.path.isfile(path) else ""
+    return library.path(voice) if library.have(voice) else ""
+
+
+def alert_sounds(settings: dict[str, object], library, key: str, kind: str) -> list[str]:
+    """Files to play one after the other for an alert: the spoken sentence, then the adhan."""
+    sounds = []
+    if settings["voice_alerts"]:
+        sounds.append(os.path.join(SOUNDS, f"{'pre' if kind == 'pre10' else 'now'}_{key}{SOUND_TYPE}"))
+    if kind == "adhan":
+        sounds.append(adhan_path(settings, library))
+    return [path for path in sounds if path]
 
 
 def compute_prayer_progress(

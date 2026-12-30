@@ -7,6 +7,7 @@ Command line:
   --hidden   start in the tray without showing the widget
   --locate   print the detected location as JSON and exit (used internally)
   --check-update, --download-update   see updates.py (used internally)
+  --fetch-adhan   see adhan.py (used internally)
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from prayer_times import fetch_auto_location
+import adhan
 import updates
 from salah_ui.core import (  # noqa: F401 - part of this module's public helpers
     ASSET,
@@ -36,7 +38,7 @@ def main() -> None:
     if "--locate" in sys.argv:
         sys.stdout.write(json.dumps(fetch_auto_location(timeout=5.0)))
         return
-    if updates.helper(sys.argv, ASSET):
+    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv):
         return
     try:
         os.makedirs(DATA_DIR, exist_ok=True)

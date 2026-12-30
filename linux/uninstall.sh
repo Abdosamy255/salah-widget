@@ -12,7 +12,7 @@ main() {
     "$python" "$app/salah_linux.py" --quit || true
   fi
   desktop="$(command -v xdg-user-dir >/dev/null && xdg-user-dir DESKTOP || echo "$HOME/Desktop")"
-  rm -rf "$app"
+  rm -rf "$app" "$data/salah-widget-adhan"
   rm -f "$data/applications/salah-widget.desktop" "$data/icons/hicolor/scalable/apps/salah-widget.svg" \
     "$config/autostart/salah-widget.desktop" "$desktop/salah-widget.desktop"
   if [ "${1:-}" = "--purge" ]; then

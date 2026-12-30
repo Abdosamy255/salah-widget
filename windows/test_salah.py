@@ -114,6 +114,30 @@ class TestAppHelpers(unittest.TestCase):
             self.assertEqual(load_settings(path)["city"], "القاهرة")
 
 
+    def test_update_waits_for_a_scanner(self) -> None:
+        import threading
+        import time
+        from unittest import mock
+
+        from salah_ui import core
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "a.exe")
+            for path, text in ((exe, "old"), (exe + ".new", "new")):
+                with open(path, "w") as f:
+                    f.write(text)
+            held = open(exe + ".new")  # Windows refuses to move a file that is open
+            threading.Timer(1.0, held.close).start()
+            with mock.patch.multiple(core, NEW_EXE=exe + ".new", OLD_EXE=exe + ".old"), \
+                    mock.patch.object(core.sys, "executable", exe), \
+                    mock.patch.object(core.subprocess, "Popen") as start:
+                before = time.monotonic()
+                core.replace_running_exe()
+            self.assertGreater(time.monotonic() - before, 0.8)
+            start.assert_called_once()
+            with open(exe) as new, open(exe + ".old") as old:
+                self.assertEqual((new.read(), old.read()), ("new", "old"))
+
     def test_startup_entry_follows_a_moved_program(self) -> None:
         import winreg
 
@@ -343,7 +367,7 @@ class TestAlerts(unittest.TestCase):
         today = calculate_prayer_times(date(2026, 12, 30), lat, lng, tz_offset_hours=2.0)
         fired: list[tuple[datetime, str]] = []
         app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True})
-        app.prayer_toast = lambda title, body, key: fired.append((app.now, key))
+        app.prayer_toast = lambda title, body, key, kind: fired.append((app.now, key))
         app.now = datetime(2026, 12, 30)
         while app.now.day == 30:  # a whole day at the slowest tick the app uses
             App.check_alerts(app)

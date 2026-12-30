@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 
-VERSION = "1.2.1"
+VERSION = "1.3"
 SITE_URL = "https://salah-widget.vercel.app/"
 API_URL = "https://api.github.com/repos/Abdosamy255/salah-widget/releases/latest"
 DOWNLOADS = "https://github.com/Abdosamy255/salah-widget/releases/download/"

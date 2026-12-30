@@ -71,7 +71,7 @@ def render_previews() -> None:
             occasion=V.occasion_phrase(occ[0].days_remaining, occ[0].name), occasions=occ, settings=settings,
             adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False, update="",
             adhkar_counts_morning={}, adhkar_counts_evening={},
-            tab=0, act=Act(), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
+            tab=0, act=Act(), playing=False, library=__import__("adhan").Library([], "", None), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)
         return m
 
@@ -90,7 +90,7 @@ def render_previews() -> None:
         V.draw_widget(c, UI(), m)
         V.draw_widget_dynamic(c, m)
         c.save_png(os.path.join(OUT, f"update{'_compact' if compact else ''}.png"))
-    for tab in range(3):
+    for tab in range(4):
         c = Canvas(V.SETTINGS_W, V.SETTINGS_H, 1.5)
         V.draw_settings(c, UI(), model("emerald", tab=tab))
         c.save_png(os.path.join(OUT, f"settings_{tab}.png"))

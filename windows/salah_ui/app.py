@@ -18,10 +18,12 @@ from prayer_times import (
     get_upcoming_occasions, gregorian_to_hijri_ar,
 )
 
+import adhan
 from updates import SITE_URL, VERSION, Updater
 
 from . import views, win
 from .core import (
+    ADHAN_DIR, Player, adhan_path, alert_sounds, pick_sound_file,
     FROZEN, NEW_EXE, clean_after_update, replace_running_exe,
     DUAS_CATEGORIES, EVENING_ADHKAR, ICON_PATH, MORNING_ADHKAR, STARTUP_LABEL, adhkar_day, app_command,
     compute_prayer_progress, copy_text_to_clipboard, dump_adhkar_progress, ensure_tray_icon, finished_count,
@@ -32,7 +34,8 @@ from .gfx import Canvas
 from .theme import get_theme
 
 TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER = range(1, 10)
-LOCATED, UPDATE_CHANGED = 0, 1  # what a WM_APP_WAKE from a worker thread is about
+LOCATED, UPDATE_CHANGED, SOUND_CHANGED = 0, 1, 2  # what a WM_APP_WAKE from a worker thread is about
+PRAYER_CARDS = ("prayer", "adhan")  # nothing else may cover these
 UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 
 
@@ -300,7 +303,8 @@ class Host(win.Window):
                 app.check_update()
             return 0
         if msg == win.WM_APP_WAKE:
-            app.update_changed() if wparam == UPDATE_CHANGED else app.location_result()
+            {LOCATED: app.location_result, UPDATE_CHANGED: app.update_changed,
+             SOUND_CHANGED: app.sound_changed}[wparam]()
             return 0
         if msg == self.taskbar_created:  # Explorer restarted and took our icon with it
             app.tray.add()
@@ -362,6 +366,9 @@ class App:
         host = self.host.hwnd
         self.updater = Updater(app_command(), NEW_EXE,
                                lambda: win.user32.PostMessageW(host, win.WM_APP_WAKE, UPDATE_CHANGED, 0), log_msg)
+        news = lambda: win.user32.PostMessageW(host, win.WM_APP_WAKE, SOUND_CHANGED, 0)
+        self.player = Player(news, log_msg)
+        self.library = adhan.Library(app_command(), ADHAN_DIR, news, log_msg)
         self._asked_for_update = False    # the user is waiting for an answer to a check
         self.compute()
         self.make_widget()
@@ -424,21 +431,76 @@ class App:
                 event = f"{at.date().isoformat()}:{key}:{kind}"
                 if due and self.settings[enabled] and event not in self.notified:
                     self.notified.add(event)
-                    self.prayer_toast(title, body, key)
+                    self.prayer_toast(title, body, key, kind)
 
     # ---- toasts
-    def prayer_toast(self, title: str, body: str, key: str) -> None:
-        if self.settings["alert_sound"]:
+    def prayer_toast(self, title: str, body: str, key: str, kind: str, trial: bool = False) -> None:
+        sounds = []
+        if key != "Fajr" or self.settings["adhan_fajr"] or trial:
+            sounds = alert_sounds(self.settings, self.library, key, kind)
+        if sounds:
+            self.player.play(sounds, float(self.settings["adhan_volume"]))
+        elif self.settings["alert_sound"]:
             play_gentle_chime()
-        if not self.show_toast("prayer", title, body, key, 12.0):
+        if kind == "adhan" and adhan_path(self.settings, self.library) in sounds:
+            shown = self.show_toast("adhan", title, body, key, 900.0, self.stop_sound)  # until the adhan ends
+        else:
+            shown = self.show_toast("prayer", title, body, key, 12.0)
+        if not shown:
             self.tray.balloon(title, body)
+        if self.settings_win:
+            self.settings_win.refresh()
 
     def test_prayer(self) -> None:
-        self.prayer_toast(f"حان الآن وقت صلاة {self.next.arabic_name}", "هكذا يظهر التنبيه عند دخول الوقت", self.next.key)
+        self.prayer_toast(f"حان الآن وقت صلاة {self.next.arabic_name}", "هكذا يظهر التنبيه عند دخول الوقت",
+                          self.next.key, "adhan", trial=True)
+
+    # ---- sounds
+    def ask_for_sound_file(self) -> str:
+        return pick_sound_file(self.settings_win.hwnd if self.settings_win else 0)
+
+    def choose_voice(self, voice: str) -> None:
+        """A click on a voice in the settings: choose it and let it be heard."""
+        self.player.stop()
+        if voice == adhan.OWN:
+            path = self.ask_for_sound_file()
+            if not path:
+                return
+            self.settings["adhan_file"] = path
+        self.put("adhan_voice", voice)
+        if voice in adhan.VOICES and not self.library.have(voice):
+            self.library.get(voice)  # it is played when it arrives, see sound_changed
+            self.refresh_all()
+        elif voice:
+            self.play([adhan_path(self.settings, self.library)])
+
+    def play(self, sounds: list[str]) -> None:
+        self.player.play(sounds, float(self.settings["adhan_volume"]))
+        self.sound_changed()
+
+    def stop_sound(self) -> None:
+        self.player.stop()
+        self.sound_changed()
+
+    def sound_changed(self) -> None:
+        """A sound started or ended, or a voice that is being fetched made progress."""
+        voice, self.library.arrived = self.library.arrived, ""
+        if voice and voice == self.settings["adhan_voice"] and self.settings_win:
+            self.play([self.library.path(voice)])
+            return
+        if not self.player.playing and self.toast and self.toast_kind == "adhan":
+            self.toast.dismiss()
+        if self.settings_win:
+            self.settings_win.refresh()
+
+    def open_sound_settings(self) -> None:
+        self.open_settings()
+        self.settings_win.tab = views.SOUND_TAB
+        self.settings_win.refresh()
 
     def show_dhikr(self, automatic: bool = False) -> None:
         if automatic and (not self.settings["dhikr_enabled"]
-                          or (self.toast and self.toast_kind == "prayer")):
+                          or (self.toast and self.toast_kind in PRAYER_CARDS)):
             return  # never cover a prayer alert
         if not self._reminders:  # like a shuffled deck: nothing repeats until all were shown
             self._reminders = reminder_pool(bool(self.settings["include_duas_in_dhikr"]))
@@ -690,7 +752,7 @@ class App:
             win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, UPDATE_OFFLINE, None)  # try again soon
             if self._asked_for_update:
                 self.show_toast("notice", "تعذّر الاتصال", "اتأكد من الإنترنت وجرّب مرة أخرى", "down", 8.0)
-        elif self.toast and self.toast_kind == "prayer" and not self._asked_for_update:
+        elif self.toast and self.toast_kind in PRAYER_CARDS and not self._asked_for_update:
             win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, 60_000, None)  # never cover a prayer alert
         elif up.info and (self._asked_for_update or self.settings["update_seen"] != up.version):
             self.settings["update_seen"] = up.version  # the card comes once, the button stays
@@ -704,9 +766,13 @@ class App:
     def greet_after_update(self) -> None:
         before, self.settings["last_version"] = self.settings["last_version"], VERSION
         if before != VERSION:
-            save_settings(self.settings)
-            if before:
+            if not self.settings["adhan_offered"]:  # new in 1.3: say once that it is there
+                self.settings["adhan_offered"] = True
+                self.show_toast("notice", "تم تحديث البرنامج" if before else "أهلًا بك",
+                                "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
+            elif before:
                 self.show_toast("notice", "تم تحديث البرنامج", f"أنت الآن على الإصدار {VERSION}", "check", 10.0)
+            save_settings(self.settings)
 
     # ---- morning and evening adhkar
     def adhkar_done(self, is_evening: bool) -> int:
@@ -800,10 +866,11 @@ class App:
             **{n: getattr(self, n) for n in (
                 "put", "toggle", "set_city", "set_glass", "detect", "test_prayer", "show_dhikr",
                 "show_dua", "copy_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
-                "toggle_compact", "toggle_topmost", "toggle_startup")})
+                "toggle_compact", "toggle_topmost", "toggle_startup", "choose_voice", "stop_sound")})
         return SimpleNamespace(
             theme=self.theme, glass=self.settings["glass"], settings=self.settings, tab=dialog.tab,
             city=str(self.settings["city"]), loc_note=self.loc_note, loc_ok=self.loc_ok,
+            library=self.library, playing=self.player.playing,
             detecting=self.detecting, startup=is_startup_enabled(), occasions=self.occasions,
             copied_dua=self.copied_dua, reset_armed=self.reset_armed,
             adhkar_counts_morning=self.adhkar_counts_morning,
@@ -860,7 +927,7 @@ class App:
 
     def show_menu(self) -> None:
         s = self.settings
-        command = win.popup_menu(self.host.hwnd, [
+        command = win.popup_menu(self.host.hwnd, ([("stop_sound", "إيقاف الصوت", False), None] if self.player.playing else []) + [
             ("toggle_show", "إخفاء الويدجت" if self.visible else "إظهار الويدجت", False),
             ("open_adhkar", "أذكار الصباح والمساء", False),
             ("open_duas", "الأدعية المختارة", False),
@@ -886,6 +953,7 @@ class App:
         if self.quitting:
             return
         self.quitting = True
+        self.player.stop()
         save_settings(self.settings)
         self.tray.remove()
         for w in (self.toast, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.widget):

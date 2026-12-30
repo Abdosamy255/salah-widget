@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 
+import adhan
 from prayer_times import CITIES, OBLIGATORY_PRAYERS, calculate_prayer_times
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +37,10 @@ HOME_INSTALL = APP_DIR == os.path.join(
 ASSET = "SalahWidget-Linux.deb"  # the file of a release that belongs to this version
 UPDATE_PATH = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
                            "salah-widget", ASSET)
+ADHAN_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"),
+                         "salah-widget-adhan")
+SOUNDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds")
+SOUND_TYPE = ".ogg"  # every version of the system's players opens it
 STARTUP_LABEL = "التشغيل مع بداية الجهاز"
 
 AZKAR_LIST: tuple[tuple[str, str], ...] = (
@@ -326,6 +331,12 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "alert_adhan": True,
     "alert_pre_10m": True,
     "alert_sound": True,
+    "voice_alerts": True,    # a voice says which prayer is near and when its time comes
+    "adhan_voice": "",       # an id of adhan.VOICES, adhan.OWN, or "" for no adhan
+    "adhan_file": "",        # the user's own recording, for adhan.OWN
+    "adhan_fajr": False,     # off at first: the computer may be on while the house sleeps
+    "adhan_volume": 0.8,
+    "adhan_offered": False,  # the user was told once that the adhan can be heard
     "dhikr_enabled": True,
     "include_duas_in_dhikr": True,
     "dhikr_interval_min": 20,
@@ -347,7 +358,8 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
             cfg.update(data)
     except (OSError, ValueError):
         pass
-    for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0)):
+    for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0),
+                           ("adhan_volume", 0.1, 1.0)):
         kind = type(DEFAULT_SETTINGS[key])
         try:
             cfg[key] = kind(max(low, min(high, kind(cfg[key]))))
@@ -551,6 +563,89 @@ def send_system_notification(title: str, body: str) -> None:
         )
     except Exception:
         pass
+
+
+def player_commands(path: str, volume: float) -> list[list[str]]:
+    """Ways to play a file with the programs that are installed, the most usual first."""
+    percent = round(volume * 100)
+    ways = (
+        ["paplay", f"--volume={round(volume * 65536)}", path],
+        ["pw-play", f"--volume={volume:.2f}", path],
+        ["mpg123", "-q", "-f", str(round(volume * 32768)), path],
+        ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", str(percent), path],
+        ["mpv", "--no-video", "--really-quiet", f"--volume={percent}", path],
+        ["gst-play-1.0", "-q", "--no-interactive", f"--volume={volume:.2f}", path],
+        ["cvlc", "--play-and-exit", "--quiet", path],
+    )
+    return [way for way in ways if shutil.which(way[0]) and (way[0] != "mpg123" or path.lower().endswith(".mp3"))]
+
+
+class Player:
+    """Plays audio files one after the other with a program of the system."""
+
+    def __init__(self, post, log=lambda text: None) -> None:
+        self.post, self.log = post, log
+        self._stop: threading.Event | None = None
+
+    @property
+    def playing(self) -> bool:
+        return self._stop is not None
+
+    def play(self, paths: list[str], volume: float) -> None:
+        self.stop()
+        self._stop = stop = threading.Event()
+        threading.Thread(target=self._run, args=(list(paths), volume, stop), daemon=True).start()
+
+    def stop(self) -> None:
+        if self._stop:
+            self._stop.set()
+            self._stop = None
+
+    def _run(self, paths: list[str], volume: float, stop: threading.Event) -> None:
+        try:
+            for path in paths:
+                if not stop.is_set() and not self._play_file(path, volume, stop):
+                    self.log(f"Sound: no program could play {path}")
+        finally:
+            if self._stop is stop:
+                self._stop = None
+            self.post()
+
+    @staticmethod
+    def _play_file(path: str, volume: float, stop: threading.Event) -> bool:
+        for command in player_commands(path, volume):
+            try:
+                proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+            except OSError:
+                continue
+            while proc.poll() is None:
+                if stop.wait(0.15):
+                    proc.terminate()
+                    proc.wait()
+                    return True
+            if proc.returncode == 0:
+                return True  # older players refuse MP3 files; then the next one is tried
+        return False
+
+
+def adhan_path(settings: dict[str, object], library) -> str:
+    """The recording to play at prayer time, or "" when there is none."""
+    voice = str(settings["adhan_voice"])
+    if voice == adhan.OWN:
+        path = str(settings["adhan_file"])
+        return path if os.path.isfile(path) else ""
+    return library.path(voice) if library.have(voice) else ""
+
+
+def alert_sounds(settings: dict[str, object], library, key: str, kind: str) -> list[str]:
+    """Files to play one after the other for an alert: the spoken sentence, then the adhan."""
+    sounds = []
+    if settings["voice_alerts"]:
+        sounds.append(os.path.join(SOUNDS, f"{'pre' if kind == 'pre10' else 'now'}_{key}{SOUND_TYPE}"))
+    if kind == "adhan":
+        sounds.append(adhan_path(settings, library))
+    return [path for path in sounds if path]
 
 
 def compute_prayer_progress(

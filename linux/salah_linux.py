@@ -6,6 +6,7 @@ Command line:
   --quit     close the copy that is running
   --locate   print the detected location as JSON and exit (used internally)
   --check-update, --download-update   see updates.py (used internally)
+  --fetch-adhan   see adhan.py (used internally)
 """
 
 from __future__ import annotations
@@ -25,10 +26,11 @@ def main() -> int:
         sys.stdout.write(json.dumps(fetch_auto_location(timeout=5.0)))
         return 0
 
+    import adhan
     import updates
     from salah_ui.core import ASSET, app_command, log_msg
 
-    if updates.helper(sys.argv, ASSET):
+    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv):
         return 0
     from salah_ui.single import tell_running_copy
 
