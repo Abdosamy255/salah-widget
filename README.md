@@ -4,7 +4,7 @@
 
 ويدجت مجاني وخفيف لسطح المكتب على **Windows 10/11** و **Linux**، من غير إعلانات ومن غير حساب.
 
-**[الموقع](https://abdosamy255.github.io/salah-widget/)** · **[تحميل نسخة Windows](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Windows.exe)** · **[تحميل نسخة Linux](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip)**
+**[الموقع](https://salah-widget.vercel.app/)** · **[تحميل نسخة Windows](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Windows.exe)** · **[تحميل نسخة Linux](https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip)**
 
 </div>
 
