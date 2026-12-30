@@ -5,6 +5,7 @@ Command line:
   --hidden   start in the tray without showing the widget
   --quit     close the copy that is running
   --locate   print the detected location as JSON and exit (used internally)
+  --check-update, --download-update   see updates.py (used internally)
 """
 
 from __future__ import annotations
@@ -24,7 +25,11 @@ def main() -> int:
         sys.stdout.write(json.dumps(fetch_auto_location(timeout=5.0)))
         return 0
 
-    from salah_ui.core import log_msg
+    import updates
+    from salah_ui.core import ASSET, app_command, log_msg
+
+    if updates.helper(sys.argv, ASSET):
+        return 0
     from salah_ui.single import tell_running_copy
 
     if tell_running_copy("quit" if "--quit" in sys.argv else "show") or "--quit" in sys.argv:
@@ -34,9 +39,13 @@ def main() -> int:
     if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb;wayland")
     try:
-        from salah_ui.app import run_app
+        from salah_ui.app import RESTART, run_app
 
-        return run_app("--hidden" in sys.argv)
+        code = run_app("--hidden" in sys.argv)
+        if code == RESTART:  # an update was installed: continue as the new version
+            command = app_command()
+            os.execv(command[0], command)
+        return code
     except ImportError as exc:
         sys.stderr.write(f"{exc}\n")
         log_msg(str(exc))

@@ -19,8 +19,11 @@ from prayer_times import (
     get_next_prayer, get_upcoming_occasions, gregorian_to_hijri_ar,
 )
 
+from updates import SITE_URL, VERSION, Updater
+
 from . import views
 from .core import (
+    HOME_INSTALL, UPDATE_PATH, install_update,
     DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, PACKAGED, SETTINGS_PATH, STARTUP_LABEL, adhkar_day, app_command,
     compute_prayer_progress, dump_adhkar_progress, finished_count, is_evening_period, is_startup_enabled,
     load_adhkar_progress, load_settings, log_msg, play_gentle_chime, reading_seconds, reminder_pool,
@@ -35,6 +38,8 @@ from .ui import UI
 Qt = QtCore.Qt
 Window = Qt.WindowType
 Key = Qt.Key
+RESTART = 75  # exit code that asks salah_linux.py to start the app again
+UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 CARD = Window.FramelessWindowHint | Window.NoDropShadowWindowHint
 
 
@@ -221,12 +226,12 @@ class WidgetWindow(GlassWindow):
             theme=a.theme, glass=a.settings["glass"], compact=bool(a.settings["compact"]),
             now=a.now, today=a.schedule, next=a.next, progress=a.progress, city=str(a.settings["city"]),
             date_line=a.date_line, occasion=a.occasion_text, adhkar_evening=a.adhkar_evening,
-            adhkar_done=a.adhkar_done(a.adhkar_evening), act=a)
+            adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, act=a)
 
     def _key(self):
         a = self.app
         return (a.now.date(), a.next.prayer_time, sum(t <= a.now for t in a.schedule.values()),
-                a.adhkar_evening, a.adhkar_done(a.adhkar_evening))
+                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label)
 
     def refresh(self) -> None:
         if not self._morph:
@@ -318,6 +323,10 @@ class WidgetWindow(GlassWindow):
     def contextMenuEvent(self, event) -> None:
         self.app.menu.popup(event.globalPos())
 
+    def on_closed(self) -> None:
+        self._morph_timer.stop()
+        self.app.widget_closed(self)
+
 
 class Dialog(GlassWindow):
     """Settings, occasions, duas and adhkar: movable by the header, closable with Esc."""
@@ -357,7 +366,8 @@ class Dialog(GlassWindow):
                                             QtCore.QEvent.Type.MouseButtonDblClick,
                                             QtCore.QEvent.Type.MouseButtonRelease):
             p = e.position() / self.fit
-            e = QtGui.QMouseEvent(e.type(), p, e.globalPosition(), e.button(), e.buttons(), e.modifiers())
+            kind = QtCore.QEvent.Type(e.type())  # a plain number in PyQt 6.2
+            e = QtGui.QMouseEvent(kind, p, e.globalPosition(), e.button(), e.buttons(), e.modifiers())
         return super().event(e)
 
     def bring_to_front(self) -> None:
@@ -409,9 +419,9 @@ class Toast(QtWidgets.QWidget):
 
     FADE_IN, FADE_OUT = 0.24, 0.32
 
-    def __init__(self, canvas: Canvas, seconds: float, on_closed) -> None:
+    def __init__(self, canvas: Canvas, seconds: float, on_closed, on_click=None) -> None:
         super().__init__(None, Window.ToolTip | CARD | Window.WindowStaysOnTopHint | Window.WindowDoesNotAcceptFocus)
-        self.canvas, self.seconds, self._on_closed = canvas, seconds, on_closed
+        self.canvas, self.seconds, self._on_closed, self._on_click = canvas, seconds, on_closed, on_click
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -459,7 +469,10 @@ class Toast(QtWidgets.QWidget):
             self._timer.start(0)
 
     def mouseReleaseEvent(self, _event) -> None:
+        action, self._on_click = self._on_click, None
         self.dismiss()
+        if action:
+            action()
 
     def closeEvent(self, event) -> None:
         self._timer.stop()
@@ -469,6 +482,7 @@ class Toast(QtWidgets.QWidget):
 
 class App(QtCore.QObject):
     located = Signal(object)
+    update_news = Signal()
 
     def __init__(self, qt_app, start_hidden: bool = False) -> None:
         super().__init__()
@@ -509,7 +523,12 @@ class App(QtCore.QObject):
         self._copy_timer = _timer(self, self._copy_done)
         self._reset_timer = _timer(self, self.disarm_reset)
         self._next_timer = _timer(self, lambda: self.step_adhkar_page(1))
+        self._update_timer = _timer(self, self.check_update)
         self.located.connect(self.location_result)
+        self.update_news.connect(self.update_changed)
+        self.updater = Updater(app_command(), UPDATE_PATH, self._post_update_news, log_msg)
+        self._asked_for_update = False    # the user is waiting for an answer to a check
+        self.restart = False
 
         self.listener = Listener()
         self._notifier = QtCore.QSocketNotifier(self.listener.fileno(), QtCore.QSocketNotifier.Type.Read, self)
@@ -528,6 +547,8 @@ class App(QtCore.QObject):
             screens_changed.connect(lambda *_: QtCore.QTimer.singleShot(800, self.keep_on_screen))
         if self.settings["auto_location"]:
             self.detect()
+        self.greet_after_update()
+        self._update_timer.start(UPDATE_FIRST)
 
     @staticmethod
     def _make_icon() -> QtGui.QIcon:
@@ -653,7 +674,7 @@ class App(QtCore.QObject):
         if self.settings["dhikr_enabled"]:
             self._dhikr_timer.start(int(self.settings["dhikr_interval_min"]) * 60_000)
 
-    def show_toast(self, kind: str, title: str, body: str, icon: str, seconds: float) -> None:
+    def show_toast(self, kind: str, title: str, body: str, icon: str, seconds: float, on_click=None) -> None:
         if self.toast:
             self.toast.close()
         scale = QtGui.QGuiApplication.primaryScreen().devicePixelRatio()
@@ -664,7 +685,7 @@ class App(QtCore.QObject):
         canvas = Canvas(views.TOAST_W + 2 * pad, height + 2 * pad, scale)
         views.draw_toast(canvas, self.theme, kind, title, body, icon)
         canvas.close()
-        self.toast, self.toast_kind = Toast(canvas, seconds, self.toast_closed), kind
+        self.toast, self.toast_kind = Toast(canvas, seconds, self.toast_closed, on_click), kind
 
     def toast_closed(self, toast) -> None:
         if self.toast is toast:
@@ -687,6 +708,13 @@ class App(QtCore.QObject):
         self.widget.refresh()
         if self.visible:
             self.widget.fade(True)
+
+    def widget_closed(self, widget) -> None:
+        """Closed from outside, by the window manager for example: same as hiding it."""
+        if self.widget is widget:
+            self.widget, self.visible = None, False
+            if not self.quitting:
+                self.sync_menu()
 
     def rebuild_widget(self) -> None:
         old, self.widget = self.widget, None
@@ -720,6 +748,8 @@ class App(QtCore.QObject):
         if self.widget:
             self.widget.refresh()
             self.widget.fade(True)
+        else:
+            self.make_widget()
         self.sync_menu()
 
     # ---- settings: every change applies and is saved at once
@@ -737,6 +767,8 @@ class App(QtCore.QObject):
             self._style_menu()
         if key in ("dhikr_enabled", "dhikr_interval_min"):
             self.schedule_dhikr()
+        if key == "check_updates":
+            self._update_timer.start(1000)
         if key == "include_duas_in_dhikr":
             self._reminders.clear()  # deal a new deck with the new choice
         self.compute()
@@ -817,6 +849,79 @@ class App(QtCore.QObject):
         else:
             self.loc_note = "تعذّر التحديد، مستمرون على آخر موقع"
             self.refresh_all()
+
+    # ---- updates (updates.py has the details)
+    def _post_update_news(self) -> None:
+        try:
+            self.update_news.emit()
+        except RuntimeError:
+            pass  # the app closed in the meantime
+
+    def check_update(self) -> None:
+        """Timer: look for a newer release, unless the user turned this off."""
+        if self.settings["check_updates"]:
+            self.updater.check()
+        self._update_timer.start(UPDATE_EVERY)
+
+    def ask_for_update(self) -> None:
+        """Menu: install the update that is known, or look for one and say what was found."""
+        if self.updater.info:
+            self.start_update()
+        else:
+            self._asked_for_update = True
+            self.updater.check()
+
+    @staticmethod
+    def open_site() -> None:
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(SITE_URL))
+
+    def start_update(self) -> None:
+        if PACKAGED or HOME_INSTALL:
+            self.updater.download()
+            self.update_changed()
+        else:  # running from the source code: nothing is installed that could be replaced
+            self.open_site()
+
+    def _install(self) -> str:
+        self.restart = install_update() == "installed"
+        return "idle"
+
+    def update_changed(self) -> None:
+        up = self.updater
+        if up.state == "ready":
+            up.install(self._install)
+        if self.widget and self.visible:
+            self.widget.tick()
+        self.sync_menu()
+        if up.state != "idle":
+            return
+        if self.restart:
+            self.quit()
+            return
+        if up.failed:
+            up.failed = False
+            self.show_toast("notice", "تعذّر تثبيت التحديث", "اضغط هنا لتنزيله من الموقع", "down", 14.0, self.open_site)
+        elif not up.online:
+            self._update_timer.start(UPDATE_OFFLINE)  # try again soon
+            if self._asked_for_update:
+                self.show_toast("notice", "تعذّر الاتصال", "اتأكد من الإنترنت وجرّب مرة أخرى", "down", 8.0)
+        elif self.toast and self.toast_kind == "prayer" and not self._asked_for_update:
+            self._update_timer.start(60_000)  # never cover a prayer alert
+        elif up.info and (self._asked_for_update or self.settings["update_seen"] != up.version):
+            self.settings["update_seen"] = up.version  # the card comes once, the button stays
+            save_settings(self.settings)
+            self.show_toast("notice", f"تحديث جديد متاح ({up.version})", "اضغط هنا وهيتحدّث البرنامج في ثواني",
+                            "down", 20.0, self.start_update)
+        elif self._asked_for_update:
+            self.show_toast("notice", "أنت على آخر إصدار", f"الإصدار {VERSION}", "check", 8.0)
+        self._asked_for_update = False
+
+    def greet_after_update(self) -> None:
+        before, self.settings["last_version"] = self.settings["last_version"], VERSION
+        if before != VERSION:
+            save_settings(self.settings)
+            if before:
+                self.show_toast("notice", "تم تحديث البرنامج", f"أنت الآن على الإصدار {VERSION}", "check", 10.0)
 
     # ---- morning and evening adhkar
     def adhkar_done(self, is_evening: bool) -> int:
@@ -972,6 +1077,7 @@ class App(QtCore.QObject):
             ("toggle_lock", "قفل المكان", "locked"),
             ("toggle_startup", STARTUP_LABEL, "startup"),
             None,
+            ("ask_for_update", ""),
             ("quit", "إغلاق البرنامج"),
         ):
             if item is None:
@@ -989,6 +1095,8 @@ class App(QtCore.QObject):
         for action, key in self._actions.values():
             if key:
                 action.setChecked(is_startup_enabled() if key == "startup" else bool(self.settings[key]))
+        self._actions["ask_for_update"][0].setText(
+            f"تحديث إلى {self.updater.version}" if self.updater.info else "ابحث عن تحديث")
         self._actions["toggle_show"][0].setText("إخفاء الويدجت" if self.visible else "إظهار الويدجت")
 
     def _style_menu(self) -> None:
@@ -1011,6 +1119,9 @@ class App(QtCore.QObject):
             return
         self.quitting = True
         save_settings(self.settings)
+        for timer in (self._tick_timer, self._dhikr_timer, self._save_timer, self._copy_timer, self._reset_timer,
+                      self._next_timer, self._update_timer):
+            timer.stop()
         self._notifier.setEnabled(False)
         self.listener.close()
         self.tray.hide()
@@ -1035,4 +1146,4 @@ def run_app(start_hidden: bool) -> int:
         signal.signal(number, lambda *_: app.quit())
     code = qt_app.exec()
     app.quit()
-    return code
+    return RESTART if app.restart else code

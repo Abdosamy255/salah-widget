@@ -40,7 +40,7 @@ class MEMORY(ctypes.Structure):
 
 def run_tests() -> None:
     stream = io.StringIO()
-    suite = unittest.defaultTestLoader.discover(ROOT, "test_salah.py")
+    suite = unittest.defaultTestLoader.discover(ROOT, "test_*.py")
     result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
     say("== tests ==\n" + stream.getvalue())
     say(f"TESTS {'PASSED' if result.wasSuccessful() else 'FAILED'}: {result.testsRun} run")
@@ -69,7 +69,7 @@ def render_previews() -> None:
             theme=THEMES[theme], now=now, today=today, next=nxt, progress=0.64, city="المنيا",
             date_line=V.date_line(now, gregorian_to_hijri_ar(now.date())), glass=1.0, compact=False,
             occasion=V.occasion_phrase(occ[0].days_remaining, occ[0].name), occasions=occ, settings=settings,
-            adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False,
+            adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False, update="",
             adhkar_counts_morning={}, adhkar_counts_evening={},
             tab=0, act=Act(), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)
@@ -84,6 +84,12 @@ def render_previews() -> None:
             V.draw_widget_dynamic(c, m)
             say(f"draw {name} compact={compact}: {(time.perf_counter() - t) * 1000:.1f} ms")
             c.save_png(os.path.join(OUT, f"widget_{name}{'_compact' if compact else ''}.png"))
+    for compact in (False, True):
+        c = Canvas(V.WIDGET_W, V.COMPACT_H if compact else V.WIDGET_H, 1.5)
+        m = model("sand", compact=compact, update="تحديث", city="المدينة المنورة")
+        V.draw_widget(c, UI(), m)
+        V.draw_widget_dynamic(c, m)
+        c.save_png(os.path.join(OUT, f"update{'_compact' if compact else ''}.png"))
     for tab in range(3):
         c = Canvas(V.SETTINGS_W, V.SETTINGS_H, 1.5)
         V.draw_settings(c, UI(), model("emerald", tab=tab))

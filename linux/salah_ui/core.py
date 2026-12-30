@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import io
 import json
 import math
 import os
@@ -10,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -28,6 +30,12 @@ AUTOSTART_PATH = os.path.join(XDG_CONFIG_HOME, "autostart", "salah-widget.deskto
 # Installed from the .deb: the app belongs to the system and is started through its command.
 LAUNCHER = "/usr/bin/salah-widget"
 PACKAGED = APP_DIR == "/usr/share/salah-widget"
+# Installed by install.sh into the user's own files.
+HOME_INSTALL = APP_DIR == os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "salah-widget")
+ASSET = "SalahWidget-Linux.deb"  # the file of a release that belongs to this version
+UPDATE_PATH = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+                           "salah-widget", ASSET)
 STARTUP_LABEL = "التشغيل مع بداية الجهاز"
 
 AZKAR_LIST: tuple[tuple[str, str], ...] = (
@@ -321,6 +329,9 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "dhikr_enabled": True,
     "include_duas_in_dhikr": True,
     "dhikr_interval_min": 20,
+    "check_updates": True,
+    "update_seen": "",       # the newest version the user was told about
+    "last_version": "",      # the version that ran last, to say when an update is done
     "adhkar_progress": {},
     "pos_x": None,
     "pos_y": None,
@@ -416,6 +427,60 @@ def set_startup_enabled(enable: bool, path: str = AUTOSTART_PATH) -> bool:
         return True
     except OSError:
         return False
+
+
+# ---------------------------------------------------------------------------
+# Updates
+# ---------------------------------------------------------------------------
+def deb_files(path: str, prefix: str = "./usr/share/salah-widget/") -> dict[str, bytes]:
+    """The app's files inside a .deb (an "ar" archive that holds data.tar.xz)."""
+    with open(path, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            raise ValueError("not a .deb file")
+        while True:
+            header = f.read(60)
+            if len(header) < 60:
+                raise ValueError("no data in the .deb file")
+            name, size = header[:16].strip().rstrip(b"/"), int(header[48:58])
+            if name == b"data.tar.xz":
+                break
+            f.seek(size + size % 2, 1)
+        data = io.BytesIO(f.read(size))
+    files = {}
+    with tarfile.open(fileobj=data, mode="r:xz") as tar:
+        for member in tar:
+            inner = member.name[len(prefix):]
+            if member.isfile() and member.name.startswith(prefix) and ".." not in inner.split("/"):
+                files[inner] = tar.extractfile(member).read()
+    if not {"salah_linux.py", "salah_ui/app.py"} <= files.keys():
+        raise ValueError("the .deb file is not complete")
+    return files
+
+
+def install_update(path: str = UPDATE_PATH, app_dir: str = APP_DIR) -> str:
+    """Install the downloaded .deb. Returns "installed", "cancelled" or "opened" (in the system's
+    installer, which takes over); raises when it does not work."""
+    if not PACKAGED:  # our own folder: write each file next to the old one, then swap
+        files = deb_files(path)
+        for inner, content in files.items():
+            target = os.path.join(app_dir, inner)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target + ".new", "wb") as f:
+                f.write(content)
+        for inner in files:
+            os.replace(os.path.join(app_dir, inner + ".new"), os.path.join(app_dir, inner))
+        os.chmod(os.path.join(app_dir, "salah_linux.py"), 0o755)
+        return "installed"
+    if shutil.which("pkexec") is None:
+        subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return "opened"
+    done = subprocess.run(["pkexec", "/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", path], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if done.returncode in (126, 127):  # the password window was closed, or nobody could show one
+        return "cancelled"
+    if done.returncode:
+        raise RuntimeError(done.stdout.decode("utf-8", "replace")[-400:])
+    return "installed"
 
 
 # ---------------------------------------------------------------------------

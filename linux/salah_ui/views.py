@@ -14,6 +14,8 @@ from prayer_times import (
     CITIES, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
 )
 
+from updates import OFFER, VERSION
+
 from .core import DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
 from .icons import ICONS, icon
 from .theme import THEMES, fade, mix
@@ -218,14 +220,27 @@ def _widget_controls(c, ui, th, m, cy, size, step) -> None:
         x += step
 
 
+def _update_button(c, ui, th, m, x, cy, h) -> float:
+    """Accent pill, shown only while there is a newer release. Returns the x where it ends."""
+    if not m.update:
+        return x
+    w = 32 + c.measure(m.update, 11.5, "s")
+    ui.region("update", x, cy - h / 2, w, h, m.act.start_update, enabled=m.update == OFFER)
+    c.rrect(x, cy - h / 2, w, h, h / 2, fill=mix(th.accent, th.accent_hi, ui.hover("update")))
+    icon(c, "down", x + w - 14, cy, 13, th.on_accent, 2.0)
+    c.text(m.update, x + w - 23, cy + 4.2, 11.5, th.on_accent, "s")
+    return x + w
+
+
 def _widget_full_base(c, ui, m) -> None:
     th = m.theme
     W = WIDGET_W
     glass(c, th, W, WIDGET_H, m.glass)
     _widget_controls(c, ui, th, m, 32, 28, 30)
+    room = min(150, W - 45 - _update_button(c, ui, th, m, 106, 26, 22))
 
     icon(c, "pin", W - 25, 25, 15, th.accent, 1.5)
-    c.text(m.city, W - 37, 30, fit(c, m.city, 14.5, "b", 150), th.text, "b")
+    c.text(m.city, W - 37, 30, fit(c, m.city, 14.5, "b", room), th.text, "b")
     c.text(m.date_line, W - 18, 50, 11.5, th.sub)
 
     x, y, w, h = HERO
@@ -308,8 +323,9 @@ def _widget_compact_base(c, ui, m) -> None:
     W = WIDGET_W
     glass(c, th, W, COMPACT_H, m.glass)
     _widget_controls(c, ui, th, m, 21, 24, 25)
+    room = min(150, W - 42 - _update_button(c, ui, th, m, 92, 21, 21))
     icon(c, "pin", W - 24, 20, 13, th.accent, 1.4)
-    c.text(m.city, W - 34, 24.5, fit(c, m.city, 12, "s", 150), th.text, "s")
+    c.text(m.city, W - 34, 24.5, fit(c, m.city, 12, "s", room), th.text, "s")
     c.text(m.next.arabic_name, W - 18, 68, 22, th.text, "b")
     c.text(format_time_12h_ar(m.next.prayer_time), W - 18, 88, 12, th.accent, "s")
 
@@ -482,6 +498,8 @@ def _settings_look(c, ui, m) -> None:
         ("always_on_top", "فوق كل النوافذ", "بدلًا من البقاء خلفها على سطح المكتب", bool(s["always_on_top"]), m.act.toggle_topmost),
         ("locked", "قفل المكان", "يمنع تحريكه بالخطأ", bool(s["locked"]), lambda: m.act.toggle("locked")),
         ("startup", STARTUP_LABEL, "يبدأ تلقائيًا بعد تسجيل الدخول", m.startup, m.act.toggle_startup),
+        ("check_updates", "التنبيه بالتحديثات الجديدة", f"الإصدار الحالي {VERSION}", bool(s["check_updates"]),
+         lambda: m.act.toggle("check_updates")),
     )
     c.rrect(x, y, w, 8 + 54 * len(rows), 12, fill=th.card, stroke=th.line)
     for i, (key, title, sub, on, action) in enumerate(rows):

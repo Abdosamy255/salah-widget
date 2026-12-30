@@ -6,6 +6,7 @@ windows (see salah_ui/), so there is no browser engine and no GUI toolkit.
 Command line:
   --hidden   start in the tray without showing the widget
   --locate   print the detected location as JSON and exit (used internally)
+  --check-update, --download-update   see updates.py (used internally)
 """
 
 from __future__ import annotations
@@ -18,7 +19,9 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from prayer_times import fetch_auto_location
+import updates
 from salah_ui.core import (  # noqa: F401 - part of this module's public helpers
+    ASSET,
     DATA_DIR,
     ensure_tray_icon,
     is_startup_enabled,
@@ -32,6 +35,8 @@ from salah_ui.core import (  # noqa: F401 - part of this module's public helpers
 def main() -> None:
     if "--locate" in sys.argv:
         sys.stdout.write(json.dumps(fetch_auto_location(timeout=5.0)))
+        return
+    if updates.helper(sys.argv, ASSET):
         return
     try:
         os.makedirs(DATA_DIR, exist_ok=True)

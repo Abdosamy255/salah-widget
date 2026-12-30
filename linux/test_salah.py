@@ -2,9 +2,11 @@
 
 from datetime import date, datetime, timedelta
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -136,7 +138,7 @@ class TestAppHelpers(unittest.TestCase):
         windows = os.path.join(os.path.dirname(HERE), "windows")
         if not os.path.isdir(windows):
             self.skipTest("only in the repository")
-        for name in ("prayer_times.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
+        for name in ("prayer_times.py", "updates.py", "test_updates.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
             with open(os.path.join(HERE, name), "rb") as a, open(os.path.join(windows, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), f"copy {name} to the other version too")
 
@@ -359,6 +361,179 @@ def setUpModule() -> None:
     from salah_ui.qt import QtWidgets
 
     _qt = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+class TestInstallUpdate(unittest.TestCase):
+    """The two ways an update is installed, with a real .deb when dpkg-deb is there."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        script = os.path.join(HERE, "packaging", "build_deb.sh")
+        if not os.path.exists(script) or not shutil.which("dpkg-deb"):
+            raise unittest.SkipTest("needs the repository and dpkg-deb")
+        subprocess.run([script], check=True, stdout=subprocess.DEVNULL)
+        cls.deb = os.path.join(HERE, "dist", "SalahWidget-Linux.deb")
+
+    def test_files_are_swapped_in_the_users_folder(self) -> None:
+        from salah_ui.core import install_update
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "salah_ui"))
+            for name in ("salah_linux.py", "updates.py", "salah_ui/app.py", "uninstall.sh"):
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write("old")
+            self.assertEqual(install_update(self.deb, tmp), "installed")
+            for name in ("salah_linux.py", "updates.py", "salah_ui/app.py", "salah_ui/fonts/Cairo-Bold.ttf"):
+                with open(os.path.join(tmp, name), "rb") as new, open(os.path.join(HERE, name), "rb") as here:
+                    self.assertEqual(new.read(), here.read(), name)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "uninstall.sh")))
+            self.assertFalse([n for _, _, names in os.walk(tmp) for n in names if n.endswith(".new")])
+
+    def test_a_broken_package_changes_nothing(self) -> None:
+        from salah_ui.core import install_update
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, "bad.deb")
+            with open(self.deb, "rb") as f, open(bad, "wb") as out:
+                out.write(f.read()[:9000])
+            with self.assertRaises(Exception):
+                install_update(bad, tmp)
+            self.assertEqual(os.listdir(tmp), ["bad.deb"])
+
+
+class TestWholeApp(unittest.TestCase):
+    """Opens the real app on an empty profile and presses everything that can be pressed."""
+
+    def setUp(self) -> None:
+        from unittest import mock
+
+        from salah_ui import app as app_module, single
+
+        self.errors: list[str] = []
+        self.tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(self.tmp.name, "settings.json")
+        load, save = app_module.load_settings, app_module.save_settings
+        self.saved = lambda: load(path)
+        self.patches = [
+            mock.patch.object(app_module, "load_settings", lambda: load(path)),
+            mock.patch.object(app_module, "save_settings", lambda s: save(s, path)),
+            mock.patch.object(app_module, "SETTINGS_PATH", path),
+            mock.patch.object(app_module, "app_command", lambda: ["false"]),  # helpers: as if offline
+            mock.patch.object(app_module, "set_startup_enabled"),
+            mock.patch.object(app_module, "play_gentle_chime"),
+            mock.patch.object(app_module.App, "open_site", staticmethod(lambda: None)),
+            mock.patch.object(single, "SOCKET_PATH", os.path.join(self.tmp.name, "s.sock")),
+            mock.patch.object(sys, "excepthook", lambda *error: self.errors.append("".join(traceback.format_exception(*error)))),
+        ]
+        for p in self.patches:
+            p.start()
+        self.app = app_module.App(_qt)
+        self.wait()
+
+    def tearDown(self) -> None:
+        self.app.quit()
+        self.wait()
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+        self.assertEqual(self.errors, [])
+
+    def wait(self, seconds: float = 0.05) -> None:
+        import time
+
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            _qt.processEvents()
+
+    def press(self, window, rid: str) -> None:
+        from salah_ui.qt import QtCore, QtGui
+
+        window.ui.reveal(rid)
+        window.ui.scroll = window.ui.scroll_target
+        window.refresh()
+        r = window.ui.get(rid)
+        self.assertIsNotNone(r, rid)
+        at = QtCore.QPointF((r.x + r.w / 2) * getattr(window, "fit", 1.0), (r.y + r.h / 2) * getattr(window, "fit", 1.0))
+        kinds, left = QtCore.QEvent.Type, QtCore.Qt.MouseButton.LeftButton
+        for kind, held in ((kinds.MouseButtonPress, left), (kinds.MouseButtonRelease, QtCore.Qt.MouseButton.NoButton)):
+            _qt.sendEvent(window, QtGui.QMouseEvent(kind, at, window.mapToGlobal(at), left, held,
+                                                    QtCore.Qt.KeyboardModifier.NoModifier))
+        self.wait()
+
+    def test_every_button_of_every_window(self) -> None:
+        a = self.app
+        for opener, name, tabs in (("settings", "settings_win", 3), ("occasions", "occasions_win", 1),
+                                   ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2)):
+            self.press(a.widget, opener)
+            window = getattr(a, name)
+            self.assertIsNotNone(window, name)
+            for tab in range(tabs):
+                a.dialog_model(window).act.set_tab(tab) if tabs > 1 else None
+                window.refresh()
+                for rid in [r.id for r in window.ui.regions if r.enabled and r.click]:
+                    if rid != "close" and window.ui.get(rid):
+                        self.press(window, rid)
+                        window.tab = tab
+                        window.refresh()
+            window.destroy_window()
+            if a.settings["compact"]:  # pressed in the settings; the next window opens from the full widget
+                a.toggle_compact()
+            self.wait(0.5)
+            self.assertIsNone(getattr(a, name))
+        self.assertTrue(self.saved()["theme"])
+
+    def test_compact_hide_and_show(self) -> None:
+        a = self.app
+        compact = a.settings["compact"]
+        self.press(a.widget, "compact")
+        self.wait(0.4)
+        self.assertEqual(a.settings["compact"], not compact)
+        a.toggle_show()
+        self.wait(0.3)
+        self.assertFalse(a.widget.isVisible())
+        a.on_command("show")
+        self.wait(0.3)
+        self.assertTrue(a.widget.isVisible())
+
+    def test_widget_closed_by_the_window_manager_comes_back(self) -> None:
+        a = self.app
+        a.widget.close()
+        self.wait(0.1)
+        self.assertEqual((a.widget, a.visible), (None, False))
+        a.tick()
+        a.on_command("show")
+        self.wait(0.3)
+        self.assertTrue(a.widget.isVisible())
+
+    def test_adhkar_progress_survives_a_restart(self) -> None:
+        a = self.app
+        a.tap_adhkar(True, 0)
+        a.quit()
+        self.assertEqual(self.saved()["adhkar_progress"]["evening"], {"0": 1})
+
+    def test_update_button_and_card(self) -> None:
+        a = self.app
+        self.assertIsNone(a.widget.ui.get("update"))
+        a.updater.info = {"version": "9.1", "url": "", "sha256": "", "size": 1}
+        a.update_changed()
+        self.assertTrue(a.widget.ui.get("update").enabled)
+        self.assertEqual((a.toast_kind, self.saved()["update_seen"]), ("notice", "9.1"))
+        a.toast.close()
+        self.wait()
+        a.update_changed()  # told once, the button stays
+        self.assertIsNone(a.toast)
+        a.updater.state, a.updater.percent = "downloading", 40
+        a.update_changed()
+        self.assertFalse(a.widget.ui.get("update").enabled)
+        a.updater.state = "idle"
+
+    def test_offline_check_is_quiet_unless_asked(self) -> None:
+        a = self.app
+        for asked in (False, True):
+            a.ask_for_update() if asked else a.check_update()
+            self.wait(0.6)
+            self.assertFalse(a.updater.online)
+            self.assertEqual(a.toast is not None, asked)
 
 
 if __name__ == "__main__":

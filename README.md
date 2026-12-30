@@ -20,6 +20,7 @@
 - **أدعية مختارة** في 5 أقسام: الحزن، فك الكرب، الامتحان، الرزق، جوامع الدعاء. ضغطة واحدة تنسخ الدعاء.
 - **تنبيهات** قبل الأذان بعشر دقائق وعند دخول الوقت، مع نغمة هادئة، وبطاقات أذكار دورية صامتة.
 - **المناسبات الإسلامية** القادمة وعدد الأيام الباقية عليها.
+- **تحديث بضغطة واحدة:** لما ينزل إصدار جديد يظهر زرار "تحديث" على الويدجت.
 - **3 ثيمات** ووضع مصغّر، وخطوط Cairo و Amiri مدمجة.
 
 </div>
@@ -80,7 +81,10 @@ chmod +x install.sh && ./install.sh
 
 ## الخصوصية
 
-البرنامج مش بيجمع أي بيانات. تحديد الموقع التلقائي هو الاتصال الوحيد بالإنترنت: بيسأل خدمة ip-api.com (أو ipwho.is لو الأولى مردتش) عن المدينة حسب عنوان الشبكة. تقدر تقفله من الإعدادات وتختار مدينتك، وكل حاجة تانية هتفضل شغالة.
+البرنامج مش بيجمع أي بيانات. بيتصل بالإنترنت في حالتين بس، وتقدر تقفل الاتنين من الإعدادات:
+
+- **تحديد الموقع:** بيسأل خدمة ip-api.com (أو ipwho.is لو الأولى مردتش) عن المدينة حسب عنوان الشبكة.
+- **التحديثات:** بيسأل GitHub مرتين في اليوم عن آخر إصدار. التنزيل بيبدأ لما تضغط على الزرار بس، والملف بيتراجع قبل ما يتثبّت.
 
 ## للمطورين
 
@@ -89,7 +93,7 @@ chmod +x install.sh && ./install.sh
 | [windows/](windows) | نسخة ويندوز: Python من غير أي مكتبات خارجية (Win32 و GDI+) |
 | [linux/](linux) | نسخة لينكس: Python مع PyQt6 أو PySide6 |
 
-الشاشات والحسابات ملفات مشتركة بين النسختين: `prayer_times.py` وملفات `views.py` و `ui.py` و `icons.py` و `theme.py`. لو عدّلت واحد منها انسخه للنسخة التانية، والاختبارات بتتأكد إنهم متطابقين.
+الشاشات والحسابات ملفات مشتركة بين النسختين: `prayer_times.py` و `updates.py` و `test_updates.py` وملفات `views.py` و `ui.py` و `icons.py` و `theme.py`. لو عدّلت واحد منها انسخه للنسخة التانية، والاختبارات بتتأكد إنهم متطابقين.
 
 </div>
 
@@ -97,17 +101,25 @@ chmod +x install.sh && ./install.sh
 # Windows: run, test, build dist\SalahWidget-Windows.exe
 cd windows
 run.bat
-python test_salah.py
+python -m unittest
 build.bat
 
 # Linux: run, test, build the .deb
 cd linux
 python3 salah_linux.py
-python3 test_salah.py
+python3 -m unittest
 ./packaging/build_deb.sh   # builds dist/SalahWidget-Linux.deb
 ```
 
 <div dir="rtl">
+
+### نشر إصدار جديد
+
+1. غيّر `VERSION` في `updates.py` في الفولدرين، ومعاه الرقم في `windows/version_info.txt`.
+2. ابني الملفين: `windows/build.bat` و `linux/packaging/build_deb.sh`.
+3. اعمل Release على GitHub برقم أعلى (زي `v1.3`) وارفع عليه `SalahWidget-Windows.exe` و `SalahWidget-Linux.deb` بنفس الأسماء.
+
+كل اللي عندهم البرنامج هيظهرلهم زرار التحديث لوحده.
 
 خطوط Cairo و Amiri مرفقة برخصة SIL Open Font License، ونصها جنب ملفات الخطوط.
 

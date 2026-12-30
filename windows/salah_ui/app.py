@@ -18,8 +18,11 @@ from prayer_times import (
     get_upcoming_occasions, gregorian_to_hijri_ar,
 )
 
+from updates import SITE_URL, VERSION, Updater
+
 from . import views, win
 from .core import (
+    FROZEN, NEW_EXE, clean_after_update, replace_running_exe,
     DUAS_CATEGORIES, EVENING_ADHKAR, ICON_PATH, MORNING_ADHKAR, STARTUP_LABEL, adhkar_day, app_command,
     compute_prayer_progress, copy_text_to_clipboard, dump_adhkar_progress, ensure_tray_icon, finished_count,
     is_evening_period, is_startup_enabled, load_adhkar_progress, load_settings, log_msg, play_gentle_chime,
@@ -28,7 +31,9 @@ from .core import (
 from .gfx import Canvas
 from .theme import get_theme
 
-TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER = range(1, 9)
+TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER = range(1, 10)
+LOCATED, UPDATE_CHANGED = 0, 1  # what a WM_APP_WAKE from a worker thread is about
+UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 
 
 class WidgetWindow(win.GlassWindow):
@@ -65,12 +70,12 @@ class WidgetWindow(win.GlassWindow):
             theme=a.theme, glass=a.settings["glass"], compact=bool(a.settings["compact"]),
             now=a.now, today=a.schedule, next=a.next, progress=a.progress, city=str(a.settings["city"]),
             date_line=a.date_line, occasion=a.occasion_text, adhkar_evening=a.adhkar_evening,
-            adhkar_done=a.adhkar_done(a.adhkar_evening), act=a)
+            adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, act=a)
 
     def _key(self):
         a = self.app
         return (a.now.date(), a.next.prayer_time, sum(t <= a.now for t in a.schedule.values()),
-                a.adhkar_evening, a.adhkar_done(a.adhkar_evening))
+                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label)
 
     def draw(self) -> None:
         if self._morph:
@@ -291,9 +296,11 @@ class Host(win.Window):
                 app.disarm_reset()
             elif wparam == NEXT_TIMER:
                 app.step_adhkar_page(1)
+            elif wparam == UPDATE_TIMER:
+                app.check_update()
             return 0
         if msg == win.WM_APP_WAKE:
-            app.location_result()
+            app.update_changed() if wparam == UPDATE_CHANGED else app.location_result()
             return 0
         if msg == self.taskbar_created:  # Explorer restarted and took our icon with it
             app.tray.add()
@@ -351,12 +358,19 @@ class App:
         if not self.tray.add():  # the taskbar is not up yet; TaskbarCreated adds it later
             log_msg("The tray icon could not be added")
         repair_startup()
+        clean_after_update()
+        host = self.host.hwnd
+        self.updater = Updater(app_command(), NEW_EXE,
+                               lambda: win.user32.PostMessageW(host, win.WM_APP_WAKE, UPDATE_CHANGED, 0), log_msg)
+        self._asked_for_update = False    # the user is waiting for an answer to a check
         self.compute()
         self.make_widget()
         self.schedule_dhikr()
         self.tick()
         if self.settings["auto_location"]:
             self.detect()
+        self.greet_after_update()
+        win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, UPDATE_FIRST, None)
 
     # ---- prayer state
     def compute(self) -> None:
@@ -454,7 +468,7 @@ class App:
             minutes = int(self.settings["dhikr_interval_min"])
             win.user32.SetTimer(self.host.hwnd, DHIKR_TIMER, minutes * 60_000, None)
 
-    def show_toast(self, kind: str, title: str, body: str, icon: str, seconds: float) -> bool:
+    def show_toast(self, kind: str, title: str, body: str, icon: str, seconds: float, on_click=None) -> bool:
         if self.toast:
             self.toast.destroy()
         work, scale = win.monitor_info(0, 0)
@@ -465,7 +479,7 @@ class App:
         canvas = Canvas(views.TOAST_W + 2 * pad, height + 2 * pad, scale)
         views.draw_toast(canvas, self.theme, kind, title, body, icon)
         toast = win.ToastWindow(canvas, work.right - canvas.pw + round(2 * scale),
-                                work.bottom - canvas.ph + round(2 * scale), seconds, self.toast_closed)
+                                work.bottom - canvas.ph + round(2 * scale), seconds, self.toast_closed, on_click)
         if not toast.hwnd:
             return False
         self.toast, self.toast_kind = toast, kind
@@ -549,6 +563,8 @@ class App:
             win.set_menu_theme(self.theme.dark)
         if key in ("dhikr_enabled", "dhikr_interval_min"):
             self.schedule_dhikr()
+        if key == "check_updates":
+            win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, 1000, None)
         if key == "include_duas_in_dhikr":
             self._reminders.clear()  # deal a new deck with the new choice
         self.compute()
@@ -612,7 +628,7 @@ class App:
             except Exception:
                 log_msg(traceback.format_exc())
             self._loc_result = result
-            win.user32.PostMessageW(host, win.WM_APP_WAKE, 0, 0)
+            win.user32.PostMessageW(host, win.WM_APP_WAKE, LOCATED, 0)
 
         threading.Thread(target=_worker, daemon=True).start()
         if self.settings_win:
@@ -629,6 +645,68 @@ class App:
         else:
             self.loc_note = "تعذّر التحديد، مستمرون على آخر موقع"
             self.refresh_all()
+
+    # ---- updates (updates.py has the details)
+    def check_update(self) -> None:
+        """Timer: look for a newer release, unless the user turned this off."""
+        if self.settings["check_updates"]:
+            self.updater.check()
+        win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, UPDATE_EVERY, None)
+
+    def ask_for_update(self) -> None:
+        """Menu: install the update that is known, or look for one and say what was found."""
+        if self.updater.info:
+            self.start_update()
+        else:
+            self._asked_for_update = True
+            self.updater.check()
+
+    def start_update(self) -> None:
+        if not FROZEN:  # running from the source code: there is no program file to replace
+            win.shell32.ShellExecuteW(None, "open", SITE_URL, None, None, 1)
+        else:
+            self.updater.download()
+            self.update_changed()
+
+    def update_changed(self) -> None:
+        up = self.updater
+        if self.widget and self.visible:
+            self.widget.tick()
+        if up.state == "ready":
+            try:
+                replace_running_exe()
+                up.state = "installing"
+            except OSError as exc:
+                log_msg(f"Update: {exc!r}")
+                up.state, up.failed = "idle", True
+                self.widget and self.widget.tick()
+        if up.state != "idle":
+            return
+        if up.failed:
+            up.failed = False
+            self.show_toast("notice", "تعذّر تثبيت التحديث", "اضغط هنا لتنزيله من الموقع", "down", 14.0,
+                            lambda: win.shell32.ShellExecuteW(None, "open", SITE_URL, None, None, 1))
+        elif not up.online:
+            win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, UPDATE_OFFLINE, None)  # try again soon
+            if self._asked_for_update:
+                self.show_toast("notice", "تعذّر الاتصال", "اتأكد من الإنترنت وجرّب مرة أخرى", "down", 8.0)
+        elif self.toast and self.toast_kind == "prayer" and not self._asked_for_update:
+            win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, 60_000, None)  # never cover a prayer alert
+        elif up.info and (self._asked_for_update or self.settings["update_seen"] != up.version):
+            self.settings["update_seen"] = up.version  # the card comes once, the button stays
+            save_settings(self.settings)
+            self.show_toast("notice", f"تحديث جديد متاح ({up.version})", "اضغط هنا وهيتحدّث البرنامج في ثواني",
+                            "down", 20.0, self.start_update)
+        elif self._asked_for_update:
+            self.show_toast("notice", "أنت على آخر إصدار", f"الإصدار {VERSION}", "check", 8.0)
+        self._asked_for_update = False
+
+    def greet_after_update(self) -> None:
+        before, self.settings["last_version"] = self.settings["last_version"], VERSION
+        if before != VERSION:
+            save_settings(self.settings)
+            if before:
+                self.show_toast("notice", "تم تحديث البرنامج", f"أنت الآن على الإصدار {VERSION}", "check", 10.0)
 
     # ---- morning and evening adhkar
     def adhkar_done(self, is_evening: bool) -> int:
@@ -795,6 +873,7 @@ class App:
             ("toggle_lock", "قفل المكان", s["locked"]),
             ("toggle_startup", STARTUP_LABEL, is_startup_enabled()),
             None,
+            ("ask_for_update", f"تحديث إلى {self.updater.version}" if self.updater.info else "ابحث عن تحديث", False),
             ("quit", "إغلاق البرنامج", False),
         ])
         if command:

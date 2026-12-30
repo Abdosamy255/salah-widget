@@ -538,9 +538,9 @@ class ToastWindow(Window):
     TIMER = 5
     FADE_IN, FADE_OUT = 0.24, 0.32
 
-    def __init__(self, canvas: Canvas, x: int, y: int, seconds: float, on_closed) -> None:
+    def __init__(self, canvas: Canvas, x: int, y: int, seconds: float, on_closed, on_click=None) -> None:
         self.canvas, self.x, self.y = canvas, x, y
-        self.seconds, self._on_closed = seconds, on_closed
+        self.seconds, self._on_closed, self._on_click = seconds, on_closed, on_click
         self.phase, self.t0 = "in", time.perf_counter()
         self.hovered = self._tracking = False
         self.alpha = 0.0
@@ -594,7 +594,10 @@ class ToastWindow(Window):
             self.hovered = self._tracking = False
             return 0
         if msg == WM_LBUTTONUP:
+            action, self._on_click = self._on_click, None
             self.dismiss()
+            if action:
+                action()
             return 0
         if msg == WM_MOUSEACTIVATE:
             return 3

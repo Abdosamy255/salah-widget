@@ -3,16 +3,16 @@
 # Needs only dpkg-deb, which those systems already have.
 set -euo pipefail
 
-VERSION=1.1.0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(dirname "$HERE")"
+VERSION="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$SRC/updates.py")"
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 chmod 755 "$ROOT"
 
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/salah-widget/salah_ui/fonts" \
   "$ROOT/usr/share/doc/salah-widget"
-install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
+install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/updates.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
 install -m 644 "$SRC"/salah_ui/*.py "$ROOT/usr/share/salah-widget/salah_ui/"
 install -m 644 "$SRC"/salah_ui/fonts/* "$ROOT/usr/share/salah-widget/salah_ui/fonts/"
 install -Dm 644 "$HERE/salah-widget.desktop" "$ROOT/usr/share/applications/salah-widget.desktop"

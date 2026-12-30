@@ -7,6 +7,7 @@ import json
 import math
 import os
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +27,8 @@ ICON_PATH = os.path.join(DATA_DIR, "tray.ico")
 
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_REG_NAME = "SalahDesktopWidget"
+ASSET = "SalahWidget-Windows.exe"  # the file of a release that belongs to this version
+NEW_EXE, OLD_EXE = sys.executable + ".new", sys.executable + ".old"
 STARTUP_LABEL = "التشغيل مع ويندوز"
 
 AZKAR_LIST: tuple[tuple[str, str], ...] = (
@@ -418,6 +421,9 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "dhikr_enabled": True,
     "include_duas_in_dhikr": True,
     "dhikr_interval_min": 20,
+    "check_updates": True,
+    "update_seen": "",       # the newest version the user was told about
+    "last_version": "",      # the version that ran last, to say when an update is done
     "adhkar_progress": {},
     "pos_x": None,
     "pos_y": None,
@@ -501,6 +507,43 @@ def repair_startup() -> None:
     parts = [part for part in command.split('"') if part.strip()]
     if not all(os.path.exists(part) for part in parts):
         set_startup_enabled(True)
+
+
+# ---------------------------------------------------------------------------
+# Updates
+# ---------------------------------------------------------------------------
+def replace_running_exe() -> None:
+    """Put the downloaded .exe in the place of this one and start it. Windows lets a running
+    program be renamed, though not overwritten; the new copy closes this one when it starts."""
+    exe = sys.executable
+    if os.path.exists(OLD_EXE):
+        os.remove(OLD_EXE)
+    os.rename(exe, OLD_EXE)
+    try:
+        os.rename(NEW_EXE, exe)
+        # Without this the new program would look for its files in the folder of the old one.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI", "_MEI"))}
+        subprocess.Popen([exe], env=dict(env, PYINSTALLER_RESET_ENVIRONMENT="1"), close_fds=True)
+    except OSError:
+        if os.path.exists(exe):
+            os.replace(exe, NEW_EXE)
+        os.rename(OLD_EXE, exe)
+        raise
+
+
+def clean_after_update() -> None:
+    """Remove what an update left behind, once the previous copy has closed."""
+    def _clean() -> None:
+        for _ in range(20):
+            try:
+                for path in (OLD_EXE, NEW_EXE, NEW_EXE + ".part"):
+                    if os.path.exists(path):
+                        os.remove(path)
+                return
+            except OSError:
+                time.sleep(2)
+    if FROZEN and any(os.path.exists(path) for path in (OLD_EXE, NEW_EXE, NEW_EXE + ".part")):
+        threading.Thread(target=_clean, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
