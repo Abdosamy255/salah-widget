@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Builds
+build/
+dist/
+*.zip
+*.exe
+
+# Created by the app and its checks while running from this folder
+settings.json
+settings.json.tmp
+*.log
+*.log.old
+tray.ico
+windows/tools/previews/
+windows/tools/report*.txt
+backup*/
+
+# System and editors
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/

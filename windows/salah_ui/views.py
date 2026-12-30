@@ -1,0 +1,816 @@
+"""Every screen of the app as a drawing function: ``draw_x(canvas, ui, model)``.
+
+Nothing here touches the windowing system: the Windows and Linux versions share this file,
+and layouts can be rendered to an image for review.
+Coordinates are logical pixels; the layout is right-to-left.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+import math
+
+from prayer_times import (
+    CITIES, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
+)
+
+from .core import DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
+from .icons import ICONS, icon
+from .theme import THEMES, fade, mix
+
+WIDGET_W, WIDGET_H, COMPACT_H = 312, 514, 104
+SETTINGS_W, SETTINGS_H = 480, 660
+OCCASIONS_W, OCCASIONS_H = 440, 640
+DUAS_W, DUAS_H = 520, 710
+ADHKAR_W, ADHKAR_H = 520, 710
+ADHKAR_PER_PAGE = 3                   # cards the "back" button of the adhkar list jumps over
+TOAST_W, TOAST_PAD = 372, 18          # TOAST_PAD leaves room for the soft shadow
+RADIUS = 8                            # matches the Windows 11 window corner
+
+DAYS_AR = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+DHIKR_STEPS = (10, 15, 20, 30, 45, 60)
+GLASS_MIN, GLASS_MAX = 0.55, 1.0
+
+HERO = (16, 62, 280, 128)             # x, y, w, h of the hero card in the full layout
+
+
+def days_phrase(n: int) -> str:
+    """Arabic plural for a number of days: يومان / 5 أيام / 40 يومًا / 100 يوم."""
+    if n == 1:
+        return "يوم واحد"
+    if n == 2:
+        return "يومان"
+    tail = n % 100
+    if 3 <= tail <= 10:
+        return f"{n} أيام"
+    if 11 <= tail <= 99:
+        return f"{n} يومًا"
+    return f"{n} يوم"
+
+
+def occasion_phrase(days: int, name: str) -> str:
+    if days == 0:
+        return f"اليوم {name}"
+    if days == 1:
+        return f"غدًا {name}"
+    after = "يومين" if days == 2 else days_phrase(days)
+    return f"{name} بعد {after}"
+
+
+# --------------------------------------------------------------------------- shared parts
+def glass(c, th, w: float, h: float, alpha: float, radius: float = RADIUS) -> None:
+    """Window background: tinted glass, a light falloff from the top, a hairline edge."""
+    if not th.dark:  # a dark wallpaper muddies light glass quickly, so keep it denser
+        alpha = 1 - (1 - alpha) * 0.4
+    a = round(alpha * 255) << 24
+    c.clear(0)
+    # Slightly larger than the window, whose rounded corners are clipped outside this function.
+    c.rrect(-2, -2, w + 4, h + 4, 0.01, fill=a | th.bg2, fill2=a | th.bg)
+    c.rrect(0.5, 0.5, w - 1, h - 1, radius - 0.5, stroke=th.edge)
+
+
+def fit(c, s: str, size: float, weight: str, width: float, low: float = 8.5) -> float:
+    """Largest font size (down to ``low``) at which ``s`` fits in ``width``."""
+    while size > low and c.measure(s, size, weight) > width:
+        size -= 0.5
+    return size
+
+
+def pill_button(c, ui, th, id, x, y, w, h, label, click, primary=False, ic=None, enabled=True, size=12) -> None:
+    ui.region(id, x, y, w, h, click, enabled=enabled)
+    t = ui.hover(id) if enabled else 0.0
+    if primary:
+        c.rrect(x, y, w, h, 7, fill=mix(th.accent, th.accent_hi, t * 0.6))
+        fg = th.on_accent
+    else:
+        c.rrect(x, y, w, h, 7, fill=mix(th.card_hi, th.press, t), stroke=th.line)
+        fg = th.text if enabled else th.dim
+    if ic:
+        tw = c.measure(label, size, "s")
+        right = x + w / 2 + (tw + 20) / 2
+        icon(c, ic, right - 7, y + h / 2, 15, fg if primary else th.accent, 1.5)
+        c.text(label, right - 20, y + h / 2 + size * 0.36, size, fg, "s", "r")
+    else:
+        c.text(label, x + w / 2, y + h / 2 + size * 0.36, size, fg, "s", "c")
+    focus_ring(c, ui, th, id, x, y, w, h, 7)
+
+
+def focus_ring(c, ui, th, id, x, y, w, h, r) -> None:
+    if ui.show_focus and ui.focus == id:
+        c.rrect(x - 2.5, y - 2.5, w + 5, h + 5, r + 2.5, stroke=th.accent, sw=1.6)
+
+
+def icon_button(c, ui, th, id, name, cx, cy, size, click, color=None, rest=1.0, glyph=17) -> None:
+    half = size / 2
+    ui.region(id, cx - half, cy - half, size, size, click)
+    t = ui.hover(id)
+    if t > 0:
+        c.rrect(cx - half, cy - half, size, size, 6, fill=fade(th.press if ui.down == id else th.hover, t))
+    base = color or th.sub
+    icon(c, name, cx, cy, glyph, mix(fade(base, rest), th.text if color is None else base, t), 1.5)
+    focus_ring(c, ui, th, id, cx - half, cy - half, size, size, 6)
+
+
+def switch(c, ui, th, id, x, y, on: bool, click) -> None:
+    """40x22 toggle. In a right-to-left layout "on" slides to the left."""
+    t = ui.ease("sw:" + id, 1.0 if on else 0.0)
+    h = ui.hover(id)
+    c.rrect(x, y, 40, 22, 11, fill=mix(mix(th.track, th.press, h), th.accent, t),
+            stroke=fade(th.edge, 1 - t))
+    c.circle(x + 29 - 18 * t, y + 11, 7 + 0.8 * h, fill=mix(th.sub, th.on_accent, t))
+
+
+def switch_row(c, ui, th, id, x, y, w, h, title, sub, on, click) -> None:
+    ui.region(id, x, y, w, h, click)
+    c.rrect(x + 4, y + 2, w - 8, h - 4, 7, fill=fade(th.hover, ui.hover(id) * 0.6))
+    if sub:
+        c.text(title, x + w - 16, y + h / 2 - 2, 12.5, th.text, "s")
+        c.text(sub, x + w - 16, y + h / 2 + 15, 11, th.sub)
+    else:
+        c.text(title, x + w - 16, y + h / 2 + 4.5, 12.5, th.text, "s")
+    switch(c, ui, th, id, x + 16, y + h / 2 - 11, on, click)
+    focus_ring(c, ui, th, id, x + 6, y + 4, w - 12, h - 8, 5)
+
+
+def segmented(c, ui, th, id, x, y, w, h, options, index, choose, size=12.0) -> None:
+    """Options run right-to-left; the selected thumb glides between them."""
+    c.rrect(x, y, w, h, 8, fill=th.track)
+    n = len(options)
+    cell = (w - 6) / n
+    if index is not None:
+        pos = ui.ease("seg:" + id, float(index))
+        c.rrect(x + w - 3 - cell * (pos + 1), y + 3, cell, h - 6, 6, fill=th.accent)
+    for i, label in enumerate(options):
+        cx = x + w - 3 - cell * (i + 1)
+        rid = f"{id}:{i}"
+        ui.region(rid, cx, y, cell, h, lambda i=i: choose(i))
+        selected = i == index
+        if not selected and ui.hover(rid) > 0:
+            c.rrect(cx + 1, y + 4, cell - 2, h - 8, 5, fill=fade(th.hover, ui.hover(rid)))
+        c.text(label, cx + cell / 2, y + h / 2 + size * 0.36, size,
+               th.on_accent if selected else th.sub, "s", "c")
+        focus_ring(c, ui, th, rid, cx + 1, y + 4, cell - 2, h - 8, 5)
+
+
+def section(c, th, title, right, y) -> None:
+    c.text(title, right, y, 11.5, th.accent, "s")
+
+
+def window_header(c, ui, th, w, title, close) -> None:
+    c.text(title, w - 24, 35, 16, th.text, "b")
+    icon_button(c, ui, th, "close", "close", 32, 29, 32, close, glyph=17)
+
+
+# --------------------------------------------------------------------------- desktop widget
+def _digits(c, s: str, cx: float, y: float, size: float, color: int, weight: str = "b") -> None:
+    """Clock text with fixed-width digits, so it never jitters while counting."""
+    dw = max(c.measure(d, size, weight) for d in "0258")
+    cw = c.measure(":", size, weight)
+    x = cx - sum(cw if ch == ":" else dw for ch in s) / 2
+    for ch in s:
+        step = cw if ch == ":" else dw
+        c.text(ch, x + step / 2, y - (size * 0.06 if ch == ":" else 0), size, color, weight, "c", rtl=False)
+        x += step
+
+
+def _countdown(m) -> str:
+    total = max(0, int(m.next.remaining.total_seconds()))
+    return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
+def _ring(c, th, cx, cy, r, sw, progress, color_track) -> None:
+    c.arc(cx, cy, r, 0, 359.99, color_track, sw)
+    sweep = max(0.5, 359.5 * progress)
+    c.arc(cx, cy, r, -90, sweep, th.accent_hi, sw, th.accent_lo)
+    a = math.radians(-90 + sweep)
+    ex, ey = cx + r * math.cos(a), cy + r * math.sin(a)
+    c.glow(ex, ey, sw * 2.1, fade(th.accent_hi, 0.55))
+    c.circle(ex, ey, sw * 0.62, fill=th.accent_hi if th.dark else th.accent)
+    c.circle(ex, ey, sw * 0.28, fill=0xFFFFFFFF)
+
+
+def draw_widget(c, ui, m) -> None:
+    ui.begin()
+    if m.compact:
+        _widget_compact_base(c, ui, m)
+    else:
+        _widget_full_base(c, ui, m)
+
+
+def dynamic_rect(compact: bool) -> tuple[float, float, float, float]:
+    """The only area that changes every second."""
+    return (0, 34, WIDGET_W, COMPACT_H - 36) if compact else HERO
+
+
+def draw_widget_dynamic(c, m) -> None:
+    (_compact_dynamic if m.compact else _full_dynamic)(c, m)
+
+
+def _widget_controls(c, ui, th, m, cy, size, step) -> None:
+    rest = 0.75 + 0.25 * ui.ease("inside", 1.0 if ui.inside else 0.0)
+    x = 14 + size / 2
+    for id, name, action, color in (
+        ("hide", "minus", m.act.hide, None),
+        ("compact", "expand" if m.compact else "collapse", m.act.toggle_compact, None),
+        ("settings", "gear", m.act.open_settings, None),
+    ):
+        icon_button(c, ui, th, id, name, x, cy, size, action, color, rest, glyph=16 if size > 25 else 15)
+        x += step
+
+
+def _widget_full_base(c, ui, m) -> None:
+    th = m.theme
+    W = WIDGET_W
+    glass(c, th, W, WIDGET_H, m.glass)
+    _widget_controls(c, ui, th, m, 32, 28, 30)
+
+    icon(c, "pin", W - 25, 25, 15, th.accent, 1.5)
+    c.text(m.city, W - 37, 30, fit(c, m.city, 14.5, "b", 150), th.text, "b")
+    c.text(m.date_line, W - 18, 50, 11.5, th.sub)
+
+    x, y, w, h = HERO
+    c.rrect(x, y, w, h, 14, fill=th.card_hi, fill2=th.card, stroke=th.line)
+    right = x + w - 18
+    icon(c, m.next.key, right - 9, y + 27, 19, th.accent, 1.6)
+    tomorrow = m.next.prayer_time.date() > m.now.date()
+    c.text("الصلاة القادمة غدًا" if tomorrow else "الصلاة القادمة", right - 25, y + 31, 11.5, th.sub)
+    c.text(m.next.arabic_name, right, y + 74, 31, th.text, "b")
+    label = format_time_12h_ar(m.next.prayer_time)
+    tw = c.measure(label, 12.5, "s")
+    c.rrect(right - tw - 18, y + 90, tw + 20, 24, 12, fill=th.active, stroke=th.active_edge)
+    c.text(label, right - 8, y + 106.5, 12.5, th.accent, "s")
+
+    # ---- today's schedule
+    top, row = 200, 33
+    for i, key in enumerate(PRAYER_ORDER):
+        ry = top + i * row
+        t = m.today[key]
+        is_next = key == m.next.key and t == m.next.prayer_time
+        past = t <= m.now and not is_next
+        if is_next:
+            c.rrect(16, ry + 1, W - 32, row - 2, 9, fill=th.active, stroke=th.active_edge)
+        fg = th.accent if is_next else (th.dim if past else th.text)
+        icon(c, key, W - 38, ry + row / 2, 17, th.accent if is_next else (th.dim if past else th.sub), 1.45)
+        weight = "b" if is_next else "s"
+        c.text(PRAYER_LABELS_AR[key], W - 56, ry + row / 2 + 4.8, 13, fg, weight)
+        c.text(format_time_12h_ar(t), 30, ry + row / 2 + 4.8, 13, fg, weight, "l")
+
+    # ---- adhkar and duas
+    items = EVENING_ADHKAR if m.adhkar_evening else MORNING_ADHKAR
+    n, done = len(items), m.adhkar_done
+    sub = "تمّت، تقبّل الله" if done == n else (f"أتممت {done} من {n}" if done else "ابدأ وردك الآن")
+    _tile(c, ui, th, "adhkar", 170, 406, 126, 50, "crescent" if m.adhkar_evening else "Sunrise",
+          "أذكار المساء" if m.adhkar_evening else "أذكار الصباح", sub, m.act.open_adhkar,
+          progress=done / n)
+    _tile(c, ui, th, "duas", 16, 406, 146, 50, "book", "الأدعية المختارة", "كرب · رزق · امتحان", m.act.open_duas)
+
+    # ---- next occasion
+    y = 464
+    ui.region("occasions", 16, y, W - 32, 34, m.act.open_occasions)
+    t = ui.hover("occasions")
+    c.rrect(16, y, W - 32, 34, 9, fill=mix(th.card, th.press, t), stroke=th.line)
+    icon(c, "calendar", W - 35, y + 17, 15, th.accent, 1.5)
+    c.text(m.occasion, W - 50, y + 21.3, fit(c, m.occasion, 11.5, "s", W - 100), th.text, "s")
+    icon(c, "back", 32 - 2 * t, y + 17, 14, th.sub, 1.6)
+
+
+def _tile(c, ui, th, id, x, y, w, h, ic, title, sub, click, progress: float | None = None) -> None:
+    """Labelled glass button; with ``progress`` its icon wears a small completion ring."""
+    ui.region(id, x, y, w, h, click)
+    t = ui.hover(id)
+    c.rrect(x, y, w, h, 11, fill=mix(th.card_hi, th.press, t), stroke=mix(th.line, th.accent, 0.55 * t))
+    cx, cy = x + w - 25, y + h / 2
+    finished = progress is not None and progress >= 1
+    c.circle(cx, cy, 14, fill=th.active)
+    if finished:
+        c.circle(cx, cy, 15, stroke=th.ok, sw=2)
+    elif progress:
+        c.arc(cx, cy, 15, 0, 359.99, th.track, 2)
+        c.arc(cx, cy, 15, -90, 359.5 * progress, th.accent, 2)
+    icon(c, "check" if finished else ic, cx, cy, 16, th.ok if finished else th.accent, 1.8 if finished else 1.5)
+    right = x + w - 45
+    c.text(title, right, y + 22, fit(c, title, 12, "b", w - 56), th.text, "b")
+    c.text(sub, right, y + 38.5, fit(c, sub, 10.5, "r", w - 56), th.ok if finished else th.sub)
+    focus_ring(c, ui, th, id, x, y, w, h, 11)
+
+
+def _full_dynamic(c, m) -> None:
+    th = m.theme
+    x, y, _, h = HERO
+    cx, cy = x + 64, y + h / 2
+    _ring(c, th, cx, cy, 49, 6.5, m.progress, th.track)
+    c.text("متبقي", cx, cy - 13, 11, th.sub, "r", "c")
+    _digits(c, _countdown(m), cx, cy + 10, 18.5, th.text)
+
+
+def _widget_compact_base(c, ui, m) -> None:
+    th = m.theme
+    W = WIDGET_W
+    glass(c, th, W, COMPACT_H, m.glass)
+    _widget_controls(c, ui, th, m, 21, 24, 25)
+    icon(c, "pin", W - 24, 20, 13, th.accent, 1.4)
+    c.text(m.city, W - 34, 24.5, fit(c, m.city, 12, "s", 150), th.text, "s")
+    c.text(m.next.arabic_name, W - 18, 68, 22, th.text, "b")
+    c.text(format_time_12h_ar(m.next.prayer_time), W - 18, 88, 12, th.accent, "s")
+
+
+def _compact_dynamic(c, m) -> None:
+    th = m.theme
+    _ring(c, th, 43, 67, 22, 4.5, m.progress, th.track)
+    icon(c, m.next.key, 43, 67, 19, th.accent, 1.5)
+    _digits(c, _countdown(m), 132, 71, 24, th.text)
+    c.text("متبقي", 132, 88, 11, th.sub, "r", "c")
+
+
+# --------------------------------------------------------------------------- settings
+TABS = ("الموقع والمواقيت", "التنبيهات والأذكار", "المظهر والتشغيل")
+
+
+def draw_settings(c, ui, m) -> None:
+    ui.begin()
+    th = m.theme
+    W = SETTINGS_W
+    glass(c, th, W, SETTINGS_H, max(0.90, m.glass))
+    window_header(c, ui, th, W, "الإعدادات", m.act.close)
+    segmented(c, ui, th, "tabs", 20, 58, W - 40, 38, TABS, m.tab, m.act.set_tab)
+    (_settings_location, _settings_alerts, _settings_look)[m.tab](c, ui, m)
+
+
+def _settings_location(c, ui, m) -> None:
+    th, s, W = m.theme, m.settings, SETTINGS_W
+    x, w = 20, W - 40
+    # current location
+    y = 112
+    c.rrect(x, y, w, 122, 12, fill=th.card, stroke=th.line)
+    c.circle(x + w - 38, y + 35, 19, fill=th.active)
+    icon(c, "pin", x + w - 38, y + 35, 20, th.accent, 1.6)
+    c.text(m.city, x + w - 68, y + 33, fit(c, m.city, 15, "b", 200), th.text, "b")
+    c.text(m.loc_note, x + w - 68, y + 51, 11, th.ok if m.loc_ok else th.sub)
+    pill_button(c, ui, th, "detect", x + 16, y + 19, 132, 32, "حدّد موقعي الآن", m.act.detect,
+                ic="target", enabled=not m.detecting)
+    c.rrect(x + 16, y + 70, w - 32, 1, 0.1, fill=th.line)
+    switch_row(c, ui, th, "auto_location", x, y + 72, w, 48, "تحديد الموقع تلقائيًا عند التشغيل", "",
+               bool(s["auto_location"]), lambda: m.act.toggle("auto_location"))
+
+    # preset cities
+    y = 256
+    section(c, th, "أو اختر مدينتك", W - 24, y)
+    cols, gap, ch = 5, 6, 30
+    cw = (w - gap * (cols - 1)) / cols
+    for i, name in enumerate(CITIES):
+        cx = x + w - (i % cols + 1) * cw - (i % cols) * gap
+        cy = y + 12 + (i // cols) * (ch + gap)
+        on = name == s["city"]
+        rid = "city:" + name
+        ui.region(rid, cx, cy, cw, ch, lambda name=name: m.act.set_city(name))
+        t = ui.hover(rid)
+        c.rrect(cx, cy, cw, ch, 7, fill=th.accent if on else mix(th.card, th.press, t),
+                stroke=None if on else th.line)
+        size = fit(c, name, 11.5, "s", cw - 8)
+        c.text(name, cx + cw / 2, cy + ch / 2 + 4.2, size, th.on_accent if on else th.text, "s", "c")
+        focus_ring(c, ui, th, rid, cx, cy, cw, ch, 7)
+
+    # calculation
+    y = 472
+    section(c, th, "ضبط الحساب", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 112, 12, fill=th.card, stroke=th.line)
+    c.text("وقت العصر", x + w - 16, y + 25, 12.5, th.text, "s")
+    c.text("الحنفي يؤخّر العصر", x + w - 16, y + 43, 11, th.sub)
+    segmented(c, ui, th, "asr", x + 16, y + 11, 190, 34, ("الجمهور", "الحنفي"), 1 if s["asr_hanafi"] else 0,
+              lambda i: m.act.put("asr_hanafi", bool(i)))
+    c.rrect(x + 16, y + 56, w - 32, 1, 0.1, fill=th.line)
+    c.text("ضبط الدقائق", x + w - 16, y + 81, 12.5, th.text, "s")
+    c.text("لمطابقة أذان مسجدك", x + w - 16, y + 99, 11, th.sub)
+    off = int(s["minute_offset"])
+    step = lambda d: m.act.put("minute_offset", max(-15, min(15, off + d)))
+    c.rrect(x + 16, y + 67, 134, 34, 8, fill=th.track)
+    icon_button(c, ui, th, "off-", "minus", x + 33, y + 84, 28, lambda: step(-1), glyph=16)
+    icon_button(c, ui, th, "off+", "plus", x + 133, y + 84, 28, lambda: step(1), glyph=16)
+    c.text(f"{off:+d}" if off else "0", x + 83, y + 89, 14, th.accent if off else th.text, "b", "c", rtl=False)
+
+    c.text("الحساب بطريقة الهيئة المصرية العامة للمساحة، ويعمل بدون إنترنت", W / 2, SETTINGS_H - 26, 11, th.dim, "r", "c")
+
+
+def _settings_alerts(c, ui, m) -> None:
+    th, s, W = m.theme, m.settings, SETTINGS_W
+    x, w = 20, W - 40
+    y = 128
+    section(c, th, "تنبيهات الصلاة", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 222, 12, fill=th.card, stroke=th.line)
+    rows = (
+        ("alert_adhan", "عند دخول وقت الصلاة", "إشعار على الشاشة وقت الأذان"),
+        ("alert_pre_10m", "قبل الأذان بـ 10 دقائق", "تذكير للاستعداد والوضوء"),
+        ("alert_sound", "نغمة هادئة", "صوت قصير مع تنبيهات الصلاة فقط"),
+    )
+    for i, (key, title, sub) in enumerate(rows):
+        switch_row(c, ui, th, key, x, y + 4 + i * 54, w, 54, title, sub, bool(s[key]),
+                   lambda key=key: m.act.toggle(key))
+        c.rrect(x + 16, y + 4 + (i + 1) * 54, w - 32, 1, 0.1, fill=th.line)
+    pill_button(c, ui, th, "test_prayer", x + 16, y + 177, w - 32, 34, "تجربة تنبيه الصلاة", m.act.test_prayer, ic="bell")
+
+    y = 374
+    section(c, th, "الأذكار والأدعية", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 236, 12, fill=th.card, stroke=th.line)
+    switch_row(c, ui, th, "dhikr_enabled", x, y + 4, w, 52, "أذكار دورية وصلاة على النبي ﷺ",
+               "بطاقة صامتة تظهر وتختفي وحدها", bool(s["dhikr_enabled"]), lambda: m.act.toggle("dhikr_enabled"))
+    c.rrect(x + 16, y + 56, w - 32, 1, 0.1, fill=th.line)
+    switch_row(c, ui, th, "include_duas_in_dhikr", x, y + 58, w, 52, "تضمين الأدعية المختارة مع الأذكار",
+               "تذكير بأدعية الرزق والهمّ والعلم دوريًا", bool(s["include_duas_in_dhikr"]),
+               lambda: m.act.toggle("include_duas_in_dhikr"))
+    c.rrect(x + 16, y + 110, w - 32, 1, 0.1, fill=th.line)
+    c.text("تظهر كل", x + w - 16, y + 144, 12.5, th.text, "s")
+    cur = int(s["dhikr_interval_min"])
+    segmented(c, ui, th, "interval", x + 72, y + 122, 290, 34, tuple(map(str, DHIKR_STEPS)),
+              DHIKR_STEPS.index(cur) if cur in DHIKR_STEPS else None,
+              lambda i: m.act.put("dhikr_interval_min", DHIKR_STEPS[i]))
+    c.text("دقيقة", x + 60, y + 144, 12, th.sub)
+    pill_button(c, ui, th, "test_dhikr", x + 16, y + 184, w - 32, 34, "اعرض ذكرًا أو دعاءً الآن", m.act.show_dhikr, ic="beads")
+
+
+def _settings_look(c, ui, m) -> None:
+    th, s, W = m.theme, m.settings, SETTINGS_W
+    x, w = 20, W - 40
+    y = 128
+    section(c, th, "الألوان", W - 24, y)
+    y += 12
+    gap = 10
+    cw = (w - 2 * gap) / 3
+    for i, (key, t2) in enumerate(THEMES.items()):
+        cx = x + w - (i + 1) * cw - i * gap
+        rid = "theme:" + key
+        ui.region(rid, cx, y, cw, 116, lambda key=key: m.act.put("theme", key))
+        on = t2 is th
+        c.rrect(cx, y, cw, 116, 12, fill=mix(th.card, th.press, ui.hover(rid)),
+                stroke=th.accent if on else th.line, sw=1.6 if on else 1.0)
+        c.rrect(cx + 8, y + 8, cw - 16, 70, 8, fill=0xFF000000 | t2.bg2, fill2=0xFF000000 | t2.bg, stroke=th.line)
+        _ring(c, t2, cx + 36, y + 43, 17, 4, 0.68, t2.track)
+        c.rrect(cx + cw - 60, y + 28, 44, 6, 3, fill=t2.text)
+        c.rrect(cx + cw - 46, y + 41, 30, 5, 2.5, fill=t2.sub)
+        c.rrect(cx + cw - 52, y + 53, 36, 7, 3.5, fill=t2.accent)
+        c.text(t2.name, cx + cw / 2, y + 101, 12, th.accent if on else th.text, "s", "c")
+        focus_ring(c, ui, th, rid, cx, y, cw, 116, 12)
+
+    # glass density
+    y = 268
+    c.rrect(x, y, w, 58, 12, fill=th.card, stroke=th.line)
+    c.text("كثافة الزجاج", x + w - 16, y + 27, 12.5, th.text, "s")
+    c.text("كلما قلّت ظهرت الخلفية", x + w - 16, y + 45, 11, th.sub)
+    sx, sw_ = x + 62, 196
+    frac = (m.glass - GLASS_MIN) / (GLASS_MAX - GLASS_MIN)
+
+    def set_glass(px: float) -> None:
+        m.act.set_glass(GLASS_MIN + (GLASS_MAX - GLASS_MIN) * max(0.0, min(1.0, (sx + sw_ - px) / sw_)))
+
+    ui.region("glass", sx - 10, y + 12, sw_ + 20, 34, drag=set_glass,
+              step=lambda d: m.act.set_glass(max(GLASS_MIN, min(GLASS_MAX, m.glass + 0.05 * d))))
+    knob = sx + sw_ * (1 - frac)
+    c.rrect(sx, y + 27, sw_, 4, 2, fill=th.track)
+    c.rrect(knob, y + 27, sx + sw_ - knob, 4, 2, fill=th.accent)
+    c.circle(knob, y + 29, 8.5, fill=th.accent)
+    c.circle(knob, y + 29, 3.6 + 1.2 * ui.hover("glass"), fill=th.on_accent)
+    c.text(f"{round(m.glass * 100)}%", x + 16, y + 33.5, 12, th.sub, "s", "l", rtl=False)
+    focus_ring(c, ui, th, "glass", sx - 8, y + 16, sw_ + 16, 26, 8)
+
+    y = 350
+    section(c, th, "على سطح المكتب", W - 24, y)
+    y += 12
+    rows = (
+        ("compact", "الوضع المصغّر", "الصلاة القادمة والعدّاد فقط", bool(s["compact"]), m.act.toggle_compact),
+        ("always_on_top", "فوق كل النوافذ", "بدلًا من البقاء خلفها على سطح المكتب", bool(s["always_on_top"]), m.act.toggle_topmost),
+        ("locked", "قفل المكان", "يمنع تحريكه بالخطأ", bool(s["locked"]), lambda: m.act.toggle("locked")),
+        ("startup", STARTUP_LABEL, "يبدأ تلقائيًا بعد تسجيل الدخول", m.startup, m.act.toggle_startup),
+    )
+    c.rrect(x, y, w, 8 + 54 * len(rows), 12, fill=th.card, stroke=th.line)
+    for i, (key, title, sub, on, action) in enumerate(rows):
+        switch_row(c, ui, th, key, x, y + 4 + i * 54, w, 54, title, sub, on, action)
+        if i:
+            c.rrect(x + 16, y + 4 + i * 54, w - 32, 1, 0.1, fill=th.line)
+
+
+# --------------------------------------------------------------------------- occasions
+def draw_occasions(c, ui, m) -> None:
+    ui.begin()
+    th, W = m.theme, OCCASIONS_W
+    glass(c, th, W, OCCASIONS_H, max(0.90, m.glass))
+    window_header(c, ui, th, W, "المناسبات الإسلامية", m.act.close)
+    x, w = 20, W - 40
+    first, rest = m.occasions[0], m.occasions[1:]
+    y = 62
+    c.rrect(x, y, w, 104, 14, fill=th.active, stroke=th.active_edge)
+    c.text("الأقرب", x + w - 20, y + 29, 11, th.accent, "s")
+    c.text(first.name, x + w - 20, y + 57, fit(c, first.name, 18, "b", w - 130), th.text, "b")
+    c.text(f"{DAYS_AR[first.gregorian_date.weekday()]} {first.gregorian_str}  ·  {first.hijri_str}",
+           x + w - 20, y + 82, 11, th.sub)
+    if first.days_remaining <= 1:
+        c.text("اليوم" if first.days_remaining == 0 else "غدًا", x + 52, y + 60, 24, th.accent, "b", "c")
+    else:
+        c.text(str(first.days_remaining), x + 52, y + 56, 34, th.accent, "b", "c", rtl=False)
+        c.text(days_phrase(first.days_remaining).split()[-1] if first.days_remaining > 2 else "يوم",
+               x + 52, y + 76, 11.5, th.sub, "s", "c")
+
+    y = 180
+    c.rrect(x, y, w, 8 + 56 * len(rest), 14, fill=th.card, stroke=th.line)
+    for i, occ in enumerate(rest):
+        ry = y + 4 + i * 56
+        if i:
+            c.rrect(x + 16, ry, w - 32, 1, 0.1, fill=th.line)
+        c.text(occ.name, x + w - 18, ry + 25, 13, th.text, "s")
+        c.text(f"{occ.gregorian_str}  ·  {occ.hijri_str}", x + w - 18, ry + 43, 11, th.sub)
+        c.text(days_phrase(occ.days_remaining), x + 18, ry + 33, 12.5, th.accent, "s", "l")
+    c.text("التواريخ حسابية، وقد تختلف يومًا حسب رؤية الهلال", W / 2, OCCASIONS_H - 27, 11, th.dim, "r", "c")
+
+
+# --------------------------------------------------------------------------- reading lists
+TEXT_SIZE, LINE_H = 20.0, 38.0        # Amiri with vowel marks needs this much air
+_line_cache: dict[tuple[str, float, float], list[str]] = {}
+
+
+def reading_lines(c, body: str, width: float) -> list[str]:
+    """Wrapped lines of a dua or dhikr. Cached: a scrolling list asks on every frame."""
+    key = (body, TEXT_SIZE, width)
+    if key not in _line_cache:
+        if len(_line_cache) > 200:
+            _line_cache.clear()
+        _line_cache[key] = _balanced(c, body, TEXT_SIZE, "n", width)
+    return _line_cache[key]
+
+
+def _scroll_list(c, ui, th, win_h, x, y, w, h, cards, draw_card) -> None:
+    """Draw ``cards`` [(id, height, data)] in a scrolling viewport.
+
+    draw_card(id, data, top, height, region) paints one card; ``region(click)``
+    registers the part of it that is really visible.
+    """
+    gap = 10.0
+    total = sum(card[1] for card in cards) + gap * (len(cards) - 1)
+    offset = ui.scrolled(total, h)
+    c.clip(x - 6, y, w + 12, h)
+    top = 0.0
+    for rid, ch, data in cards:
+        ui.anchors[rid] = (top, ch)
+        cy = y + top - offset
+        seen_top, seen_bottom = max(y, cy), min(y + h, cy + ch)
+
+        def region(click, rid=rid, a=seen_top, b=seen_bottom) -> None:
+            # Hidden cards keep an empty region, so the keyboard can still reach them.
+            ui.region(rid, x, a, w, max(0.0, b - a), click)
+
+        if seen_bottom > seen_top:
+            draw_card(rid, data, cy, ch, region)
+        else:
+            region(lambda: None)
+        top += ch + gap
+    # Cards dissolve into the window instead of being cut by a hard edge.
+    for edge, amount in ((0, min(1.0, offset / 24)), (1, min(1.0, (ui.scroll_max - offset) / 24))):
+        if amount > 0:
+            ey = y if edge == 0 else y + h - 22
+            tint = mix(0xFF000000 | th.bg2, 0xFF000000 | th.bg, (ey + 11) / win_h)
+            solid, clear = fade(tint, 0.92 * amount), fade(tint, 0.0)
+            c.rrect(x, ey, w, 22, 0.01, fill=clear if edge else solid, fill2=solid if edge else clear)
+    c.unclip()
+    if ui.scroll_max <= 0:
+        return
+    # Slim scroll bar in the left margin, where right-to-left windows keep it.
+    bar = max(36.0, h * h / total)
+    by = y + (h - bar) * offset / ui.scroll_max
+
+    def drag(_px: float) -> None:
+        ui.scroll_to((ui.pointer[1] - y - bar / 2) / max(1.0, h - bar) * ui.scroll_max)
+
+    ui.region("scrollbar", 2, y, x - 4, h, drag=drag)
+    t = ui.hover("scrollbar")
+    c.rrect(9 - t, by, 3 + 2 * t, bar, 2.5, fill=mix(th.edge, th.accent, 0.35 + 0.5 * t))
+
+
+def _card(c, th, x, y, w, h, hover: float, lit: float) -> None:
+    """Reading card; ``lit`` turns it green for a copied dua or a finished dhikr."""
+    c.rrect(x, y, w, h, 14, fill=mix(mix(th.card, th.card_hi, hover), fade(th.ok, 0.13), lit),
+            stroke=mix(mix(th.line, th.active_edge, hover), fade(th.ok, 0.6), lit))
+
+
+def _done_mark(c, th, cx, cy, r, t: float) -> None:
+    """Filled disc with a tick that grows with ``t``."""
+    c.circle(cx, cy, r * (0.6 + 0.4 * t), fill=fade(th.ok, t))
+    if t > 0.3:
+        icon(c, "check", cx, cy, r * 1.15, fade(0xFF0B1F18 if th.dark else 0xFFFFFFFF, t), 2.0)
+
+
+# --------------------------------------------------------------------------- duas library
+def draw_duas(c, ui, m) -> None:
+    ui.begin()
+    th, W, H = m.theme, DUAS_W, DUAS_H
+    glass(c, th, W, H, max(0.94, m.glass))
+    window_header(c, ui, th, W, "الأدعية المختارة", m.act.close)
+    x, w = 20, W - 40
+    tab = max(0, min(len(DUAS_CATEGORIES) - 1, int(m.tab)))
+    segmented(c, ui, th, "dua_tabs", x, 58, w, 38, tuple(cat[0] for cat in DUAS_CATEGORIES), tab, m.act.set_tab)
+    _, title, items = DUAS_CATEGORIES[tab]
+    c.text(title, x + w - 4, 124, 14, th.text, "b")
+    c.text("اضغط على الدعاء لنسخه", x + 4, 123.5, 11, th.sub, "r", "l")
+
+    cards = []
+    for i, (body, source) in enumerate(items):
+        lines = reading_lines(c, body, w - 48)
+        cards.append((f"dua:{tab}:{i}", 24 + LINE_H * len(lines) + 42, (body, source, lines)))
+
+    def draw_card(rid, data, y, h, region) -> None:
+        body, source, lines = data
+        region(lambda: m.act.copy_dua(rid, body))
+        hover = ui.hover(rid)
+        copied = ui.ease("copied:" + rid, 1.0 if m.copied_dua == rid else 0.0)
+        _card(c, th, x, y, w, h, hover, copied)
+        for i, line in enumerate(lines):
+            c.text(line, x + w - 24, y + 24 + LINE_H * i + 19, TEXT_SIZE, th.text, "n")
+        fy = y + h - 34
+        sw = c.measure(source, 11, "s") + 20
+        c.rrect(x + w - 20 - sw, fy, sw, 22, 11, fill=th.active)
+        c.text(source, x + w - 20 - sw / 2, fy + 15, 11, th.accent, "s", "c")
+        if copied > 0.02:
+            _done_mark(c, th, x + 32, fy + 11, 9, copied)
+            c.text("تم النسخ", x + 48, fy + 15.3, 11.5, fade(th.ok, copied), "s", "l")
+        if copied < 0.98:
+            tone = fade(mix(th.sub, th.accent, hover), 1 - copied)
+            icon(c, "copy", x + 32, fy + 11, 16, tone, 1.4)
+            c.text("نسخ", x + 48, fy + 15.3, 11.5, tone, "s", "l")
+        focus_ring(c, ui, th, rid, x, y, w, h, 14)
+
+    _scroll_list(c, ui, th, H, x, 140, w, H - 140 - 72, cards, draw_card)
+    pill_button(c, ui, th, "show_random_dua", x, H - 58, w, 40, "اعرض دعاءً على الشاشة الآن",
+                m.act.show_dua, primary=True, ic="book", size=13)
+
+
+# --------------------------------------------------------------------------- morning & evening adhkar
+def times_phrase(n: int) -> str:
+    if n <= 2:
+        return ("مرة واحدة", "مرتان")[n - 1]
+    return f"{n} مرات" if n <= 10 else f"{n} مرة"
+
+
+def draw_adhkar(c, ui, m) -> None:
+    ui.begin()
+    th, W, H = m.theme, ADHKAR_W, ADHKAR_H
+    glass(c, th, W, H, max(0.94, m.glass))
+    window_header(c, ui, th, W, "أذكار الصباح والمساء", m.act.close)
+    x, w = 20, W - 40
+    evening = int(m.tab) == 1
+    segmented(c, ui, th, "adhkar_tabs", x, 58, w, 38, ("أذكار الصباح", "أذكار المساء"), int(evening),
+              m.act.set_tab, size=12.5)
+    items = EVENING_ADHKAR if evening else MORNING_ADHKAR
+    counts = m.adhkar_counts_evening if evening else m.adhkar_counts_morning
+    done = finished_count(items, counts)
+    prefix = f"adhkar:{int(evening)}:"
+    _adhkar_header(c, ui, m, x, 108, w, items, counts, done, evening, prefix)
+
+    cards = []
+    for i, (title, body, target) in enumerate(items):
+        lines = reading_lines(c, body, w - 48)
+        cards.append((f"{prefix}{i}", 74 + LINE_H * len(lines) + 10, (i, title, target, lines)))
+
+    def draw_card(rid, data, y, h, region) -> None:
+        i, title, target, lines = data
+        region(lambda: m.act.tap_adhkar(evening, i))
+        cur = counts.get(i, 0)
+        hover = ui.hover(rid)
+        full = ui.ease("done:" + rid, 1.0 if cur >= target else 0.0)
+        _card(c, th, x, y, w, h, hover, full)
+        c.text(title, x + w - 24, y + 31, 14, mix(th.accent, th.ok, full), "b")
+        c.text(times_phrase(target), x + w - 24, y + 50, 11, th.sub)
+        # the counter: an arc that fills with every tap, then a tick
+        cx, cy, r = x + 42, y + 36, 21
+        ripple = ui.pulsing(rid)
+        if ripple is not None:
+            c.circle(cx, cy, r + 13 * ripple, stroke=fade(th.ok if full else th.accent, 0.7 * (1 - ripple)), sw=2)
+        if full < 1:
+            shown = ui.ease("count:" + rid, cur / target)
+            c.arc(cx, cy, r, 0, 359.99, fade(th.track, 1 - full), 4)
+            if shown > 0.004:
+                c.arc(cx, cy, r, -90, 359.5 * min(1.0, shown), fade(th.accent_hi, 1 - full), 4, fade(th.accent_lo, 1 - full))
+            c.text(str(cur), cx, cy + 5.2, 15 if cur < 100 else 13, fade(th.text, 1 - full), "b", "c", rtl=False)
+        if full > 0:
+            _done_mark(c, th, cx, cy, r, full)
+            c.text("تم", cx + r + 10, cy + 5, 13, fade(th.ok, full), "b", "l")
+        elif hover > 0:
+            c.text("اضغط للعدّ", cx + r + 10, cy + 4.5, 11, fade(th.sub, hover), "r", "l")
+        ink = mix(th.text, th.sub, full * 0.8)
+        for k, line in enumerate(lines):
+            c.text(line, x + w - 24, y + 74 + LINE_H * k + 18, TEXT_SIZE, ink, "n")
+        focus_ring(c, ui, th, rid, x, y, w, h, 14)
+
+    _scroll_list(c, ui, th, H, x, 180, w, H - 180 - 70, cards, draw_card)
+
+    by = H - 56
+    started = any(counts.values())
+    armed = started and getattr(m, "reset_armed", False)
+    pill_button(c, ui, th, "adhkar_reset", x, by, 150, 38, "اضغط مرة أخرى للتأكيد" if armed else "ابدأ من جديد",
+                lambda: m.act.reset_adhkar(evening), enabled=started, size=11.5 if armed else 12)
+    if done < len(items):
+        c.rrect(x + 160, by, 42, 38, 7, fill=th.card_hi, stroke=th.line)
+        icon_button(c, ui, th, "adhkar_prev", "up", x + 181, by + 19, 34, lambda: m.act.step_adhkar_page(-1))
+        pill_button(c, ui, th, "adhkar_next", x + 212, by, w - 212, 38, "انتقل إلى الذكر التالي",
+                    lambda: m.act.step_adhkar_page(1), primary=True, ic="down", size=12.5)
+    else:
+        pill_button(c, ui, th, "adhkar_done", x + 160, by, w - 160, 38, "إغلاق", m.act.close, size=12.5)
+
+
+def _adhkar_header(c, ui, m, x, y, w, items, counts, done, evening, prefix) -> None:
+    """Twelve segments, one per dhikr; they become a warm banner once all are finished."""
+    th, n, h = m.theme, len(items), 60
+    full = ui.ease(f"all:{int(evening)}", 1.0 if done == n else 0.0)
+    if full < 1:
+        k = 1 - full
+        c.text(f"أتممت {done} من {n}", x + w - 4, y + 19, 14, fade(th.text, k), "b")
+        c.text("يبقى تقدّمك محفوظًا حتى الفجر", x + 4, y + 18.5, 11, fade(th.sub, k), "r", "l")
+        gap = 5.0
+        cell = (w - gap * (n - 1)) / n
+        for i, (_, _, target) in enumerate(items):
+            sx = x + w - (i + 1) * cell - i * gap
+            part = ui.ease(f"seg:{prefix}{i}", min(1.0, counts.get(i, 0) / target))
+            c.rrect(sx, y + 34, cell, 7, 3.5, fill=fade(th.track, k))
+            if part > 0.02:
+                fw = max(7.0, cell * part)
+                c.rrect(sx + cell - fw, y + 34, fw, 7, 3.5, fill=fade(th.ok if part >= 1 else th.accent, k))
+    if full > 0:
+        c.rrect(x, y, w, h, 14, fill=fade(th.ok, 0.16 * full), stroke=fade(th.ok, 0.55 * full))
+        _done_mark(c, th, x + w - 34, y + h / 2, 17, full)
+        c.text("تقبّل الله منك!", x + w - 64, y + 27, 16, fade(th.text, full), "b")
+        c.text("أتممت أذكار المساء كاملة" if evening else "أتممت أذكار الصباح كاملة",
+               x + w - 64, y + 46, 11.5, fade(th.sub, full))
+        icon(c, "crescent" if evening else "Sunrise", x + 34, y + h / 2, 26, fade(th.accent, full), 1.5)
+
+
+# --------------------------------------------------------------------------- toasts
+def _balanced(c, s: str, size: float, weight: str, width: float) -> list[str]:
+    """Wrap to the fewest lines, then narrow them so no word is left alone on the last one."""
+    lines = _wrap(c, s, size, weight, width)
+    while len(lines) > 1 and width > 120:
+        tighter = _wrap(c, s, size, weight, width - 8)
+        if len(tighter) != len(lines):
+            break
+        lines, width = tighter, width - 8
+    return lines
+
+
+def _wrap(c, s: str, size: float, weight: str, width: float) -> list[str]:
+    lines: list[str] = []
+    cur = ""
+    for word in s.split():
+        trial = f"{cur} {word}" if cur else word
+        if cur and c.measure(trial, size, weight) > width:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def toast_layout(c, kind: str, body: str) -> tuple[list[str], float, float, float]:
+    """Return (lines, font size, line height, card height)."""
+    if kind == "dhikr":
+        letters = sum(ch.isalpha() for ch in body)
+        size, lh = (18.0, 33.0) if letters > 130 else (21.0, 38.0)
+        lines = _balanced(c, body, size, "n", TOAST_W - 44)
+        return lines, size, lh, 56 + lh * len(lines) + 14
+    size, lh = 12.5, 21.0
+    lines = _wrap(c, body, size, "r", TOAST_W - 96)
+    return lines, size, lh, max(84.0, 52 + lh * len(lines) + 12)
+
+
+def draw_toast(c, th, kind: str, title: str, body: str, icon_name: str) -> None:
+    lines, size, lh, h = toast_layout(c, kind, body)
+    c.clear(0)
+    x, y, w = TOAST_PAD, TOAST_PAD, TOAST_W
+    for i in range(12, 0, -1):  # layered outlines make a soft drop shadow
+        c.rrect(x - i, y - i + 4, w + 2 * i, h + 2 * i, 14 + i, fill=round(1.5 + (12 - i) * 0.55) << 24)
+    c.rrect(x, y, w, h, 14, fill=0xFA000000 | th.bg2, fill2=0xFA000000 | th.bg, stroke=th.edge)
+    right = x + w - 20
+    if kind == "dhikr":
+        icon(c, icon_name, right - 8, y + 27, 18, th.accent, 1.5)
+        c.text(title, right - 24, y + 31, 12, th.accent, "s")
+        for i, line in enumerate(lines):
+            c.text(line, x + w / 2, y + 74 + i * lh, size, th.text, "n", "c")
+        return
+    c.circle(right - 20, y + h / 2, 22, fill=th.active, stroke=th.active_edge)
+    icon(c, icon_name, right - 20, y + h / 2, 23, th.accent, 1.6)
+    base = y + h / 2 - (lh * len(lines) + 4) / 2 + 9
+    c.text(title, right - 56, base, 15, th.text, "b")
+    for i, line in enumerate(lines):
+        c.text(line, right - 56, base + 23 + i * lh, size, th.sub)
+
+
+# --------------------------------------------------------------------------- app icon
+def draw_app_icon(c, size: float) -> None:
+    """Rounded emerald tile with a gold crescent."""
+    c.clear(0)
+    k = size / 24
+    c.rrect(0.6 * k, 0.6 * k, 22.8 * k, 22.8 * k, 6 * k, fill=0xFF1B5A49, fill2=0xFF0A2A22)
+    s = k * 0.86
+    c.figure(ICONS["crescent"], 12 * k - 11.6 * s, 12 * k - 12.4 * s, s, fill=0xFFF3CE77)
+
+
+def date_line(now: datetime, hijri: str) -> str:
+    return f"{DAYS_AR[now.weekday()]}  ·  {hijri}"

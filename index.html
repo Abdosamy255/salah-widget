@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="ويدجت مجاني لسطح المكتب: مواقيت الصلاة وأذكار الصباح والمساء والأدعية والمناسبات الإسلامية على Windows و Linux" />
+  <meta property="og:title" content="Salah Widget: مواقيت الصلاة والأذكار والأدعية" />
+  <meta property="og:description" content="ويدجت مجاني وخفيف لسطح المكتب على Windows و Linux" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://abdosamy255.github.io/salah-widget/" />
+  <meta property="og:image" content="https://abdosamy255.github.io/salah-widget/images/themes.png" />
   <title>مواقيت الصلاة والأذكار — ويدجت سطح المكتب لـ Windows و Linux</title>
   <link rel="icon" type="image/svg+xml" href="salah-widget.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -163,8 +169,7 @@
       z-index: 1;
       max-width: 320px;
       width: 100%;
-      border-radius: 18px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
       box-shadow: 0 28px 65px rgba(0, 0, 0, 0.55);
     }
     .section-title {
@@ -234,6 +239,8 @@
       flex-shrink: 0;
     }
     .copy-btn:hover { background: rgba(122, 167, 255, 0.35); }
+    .shots { display: grid; gap: 28px; margin-bottom: 56px; }
+    .shots img { width: 100%; max-width: 860px; height: auto; margin: 0 auto; display: block; }
     .dua-banner {
       text-align: center;
       background: linear-gradient(135deg, rgba(244, 201, 107, 0.1), rgba(79, 214, 162, 0.08));
@@ -283,13 +290,13 @@
         </p>
 
         <div class="cta-row">
-          <a id="dl-win" class="btn btn-primary" href="../SalahWidget-Windows.exe">
+          <a class="btn btn-primary" href="https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Windows.exe">
             <div>
               تحميل لـ Windows 10 / 11
               <small>SalahWidget-Windows.exe · حجم 6.3 MB فقط</small>
             </div>
           </a>
-          <a id="dl-linux" class="btn btn-secondary" href="../SalahWidget-Linux.zip">
+          <a class="btn btn-secondary" href="https://github.com/Abdosamy255/salah-widget/releases/latest/download/SalahWidget-Linux.zip">
             <div>
               تحميل لـ Linux
               <small>SalahWidget-Linux.zip · Ubuntu / Mint / Fedora / Arch</small>
@@ -298,8 +305,8 @@
         </div>
 
         <div class="meta-pills">
-          <span>استهلاك رام ~26 MB فقط</span>
-          <span>يعمل بدون إنترنت</span>
+          <span>حوالي 40 MB رام على Windows</span>
+          <span>المواقيت تتحسب بدون إنترنت</span>
           <span>تحديد الموقع تلقائيًا</span>
           <span>3 ثيمات فخمة</span>
         </div>
@@ -314,15 +321,15 @@
     <section class="grid">
       <div class="card">
         <h3>مواقيت دقيقة أوفلاين ١٠٠٪</h3>
-        <p>حساب فلكي دقيق بطريقة الهيئة المصرية العامة للمساحة، مع تحديد تلقائي لموقعك أو اختيار من ٢٣ مدينة وضبط الدقائق لمسجدك.</p>
+        <p>حساب فلكي دقيق بطريقة الهيئة المصرية العامة للمساحة، مع اختيار من ٢٣ مدينة وضبط الدقائق لمسجدك. تحديد الموقع تلقائيًا هو الجزء الوحيد الذي يحتاج إنترنت، وتقدر تقفله.</p>
       </div>
       <div class="card">
         <h3>تصميم زجاجي حديث</h3>
-        <p>زجاج Acrylic أنيق مع حلقة عدّ تنازلي مضيئة و ٣ ثيمات: زمرد الليل، أزرق ملكي، ورمال دافئة، بالإضافة لوضع مصغّر أنيق.</p>
+        <p>زجاج شفاف (Acrylic على Windows) مع حلقة عدّ تنازلي مضيئة و ٣ ثيمات: زمرد الليل، أزرق ملكي، ورمال دافئة، بالإضافة لوضع مصغّر أنيق.</p>
       </div>
       <div class="card">
         <h3>أذكار الصباح والمساء بالعدّاد</h3>
-        <p>أذكار الصباح والمساء كاملة بالتشكيل وبخط Amiri مع عدّاد تسبيح تفاعلي يحفظ تقدمك اليومي تلقائيًا.</p>
+        <p>١٢ ذكرًا للصباح ومثلها للمساء بالتشكيل وبخط Amiri، مع عدّاد تفاعلي يحفظ تقدمك ويبدأ من جديد كل يوم مع الفجر.</p>
       </div>
       <div class="card">
         <h3>موسوعة الأدعية المختارة</h3>
@@ -338,14 +345,20 @@
       </div>
     </section>
 
+    <h2 class="section-title">من داخل البرنامج</h2>
+    <section class="shots">
+      <img src="images/themes.png" alt="الثيمات الثلاثة: زمرد الليل وأزرق ملكي ورمال دافئة" loading="lazy" />
+      <img src="images/adhkar-duas.png" alt="نافذة أذكار الصباح والمساء ونافذة الأدعية المختارة" loading="lazy" />
+    </section>
+
     <h2 class="section-title">طريقة التشغيل في ثوانٍ</h2>
     <section class="install-grid">
       <div class="card">
         <h3>على نظام Windows 10 / 11</h3>
         <p>
           ١. حمّل ملف <strong>SalahWidget-Windows.exe</strong>.<br />
-          ٢. اضغط عليه دبل كليك وسيثبت نفسه فورًا على سطح المكتب (لا يحتاج Python).<br />
-          ٣. لو ظهرت رسالة Windows SmartScreen لأول مرة، اضغط <strong>More info</strong> ثم <strong>Run anyway</strong>.
+          ٢. اضغط عليه دبل كليك وسيظهر فورًا على سطح المكتب (لا يحتاج تثبيت ولا Python).<br />
+          ٣. لو ظهرت رسالة Windows SmartScreen لأول مرة، اضغط <strong>More info</strong> ثم <strong>Run anyway</strong>. الرسالة بتظهر لأن الملف غير موقّع بشهادة مدفوعة.
         </p>
       </div>
       <div class="card">
@@ -363,25 +376,11 @@
     </div>
 
     <footer>
-      <p>نسألكم الدعاء بظهر الغيب · <a id="repo-link" href="#">صفحة المشروع على GitHub</a></p>
+      <p>نسألكم الدعاء بظهر الغيب · <a href="https://github.com/Abdosamy255/salah-widget">صفحة المشروع على GitHub</a></p>
     </footer>
   </div>
 
   <script>
-    // Automatically point download buttons to GitHub Releases when hosted on GitHub Pages
-    (function () {
-      const host = window.location.hostname;
-      if (host.endsWith(".github.io")) {
-        const user = host.replace(".github.io", "");
-        const parts = window.location.pathname.split("/").filter(Boolean);
-        const repo = parts[0] || "salah-widget";
-        const base = `https://github.com/${user}/${repo}/releases/latest/download`;
-        document.getElementById("dl-win").href = `${base}/SalahWidget-Windows.exe`;
-        document.getElementById("dl-linux").href = `${base}/SalahWidget-Linux.zip`;
-        document.getElementById("repo-link").href = `https://github.com/${user}/${repo}`;
-      }
-    })();
-
     function copyLinuxCmd(btn) {
       const txt = document.getElementById("linux-cmd").textContent;
       navigator.clipboard.writeText(txt).then(() => {
