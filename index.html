@@ -547,19 +547,23 @@
     }
 
     // Download counter: the numbers GitHub keeps for the files of every release.
-    // The card is removed when they cannot be read.
+    // Left out, because they were our own tests: everything before v1.3 and one download
+    // of each v1.3 file. The card is removed when the numbers cannot be read.
     (async function () {
       const card = document.getElementById("downloads");
-      let windows = 0, linux = 0;
+      const TEST_RELEASES = ["v1.0", "v1.1", "v1.2", "v1.2.1"];
+      let windows = -1, linux = -1;
       try {
         const answer = await fetch("https://api.github.com/repos/Abdosamy255/salah-widget/releases?per_page=100");
         if (answer.ok)
-          for (const release of await answer.json())
+          for (const release of (await answer.json()).filter((r) => !TEST_RELEASES.includes(r.tag_name)))
             for (const file of release.assets) {
               if (file.name.endsWith(".exe")) windows += file.download_count;
               else if (/\.(deb|zip)$/.test(file.name)) linux += file.download_count;
             }
       } catch {}
+      windows = Math.max(0, windows);
+      linux = Math.max(0, linux);
       if (!(windows + linux)) return void (card.hidden = true);
       card.querySelector(".bar .win").style.flex = windows;
       card.querySelector(".bar .lin").style.flex = linux;
