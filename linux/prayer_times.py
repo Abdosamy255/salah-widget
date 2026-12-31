@@ -456,8 +456,12 @@ class OccasionInfo:
     days_remaining: int
 
 
-def get_upcoming_occasions(today: date) -> list[OccasionInfo]:
-    """Return upcoming Islamic occasions sorted by nearest date first."""
+def get_upcoming_occasions(today: date, shift: int = 0) -> list[OccasionInfo]:
+    """Return upcoming Islamic occasions sorted by nearest date first.
+
+    ``shift`` moves the hijri calendar by some days, where the moon was sighted on another day.
+    """
+    real_today, today = today, today + timedelta(days=shift)
     hy, _, _ = gregorian_to_hijri_parts(today)
     items: list[OccasionInfo] = []
     for name, hm, hd in ISLAMIC_OCCASIONS:
@@ -467,6 +471,7 @@ def get_upcoming_occasions(today: date) -> list[OccasionInfo]:
             target_hy = hy + 1
             g_date = hijri_to_gregorian(target_hy, hm, hd)
         days_left = (g_date - today).days
+        g_date -= today - real_today
         h_str = f"{hd} {HIJRI_MONTHS_AR[hm - 1]} {target_hy} هـ"
         g_str = f"{g_date.day} {GREGORIAN_MONTHS_AR[g_date.month - 1]} {g_date.year}"
         items.append(

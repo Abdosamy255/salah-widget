@@ -70,14 +70,16 @@ def render_previews() -> None:
             date_line=V.date_line(now, gregorian_to_hijri_ar(now.date())), glass=1.0, compact=False,
             occasion=V.occasion_phrase(occ[0].days_remaining, occ[0].name), occasions=occ, settings=settings,
             adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False, update="",
-            adhkar_counts_morning={}, adhkar_counts_evening={},
+            adhkar_counts_morning={}, adhkar_counts_evening={}, after_counts={0: 3, 4: 12}, after_name="الظهر",
+            my_duas=["اللهم بارك لي في وقتي وعلّمني ما ينفعني", "يا رب"], dua_armed=1, hijri="21 رجب 1448 هـ",
+            meal="", tasbih_on=True, tasbih=47, tasbih_armed=False,
             tab=0, act=Act(), playing=False, library=__import__("adhan").Library([], "", None), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)
         return m
 
     for name in THEMES:
         for compact in (False, True):
-            c = Canvas(V.WIDGET_W, V.COMPACT_H if compact else V.WIDGET_H, 1.5)
+            c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True}), 1.5)
             m = model(name, compact=compact)
             t = time.perf_counter()
             V.draw_widget(c, UI(), m)
@@ -85,12 +87,12 @@ def render_previews() -> None:
             say(f"draw {name} compact={compact}: {(time.perf_counter() - t) * 1000:.1f} ms")
             c.save_png(os.path.join(OUT, f"widget_{name}{'_compact' if compact else ''}.png"))
     for compact in (False, True):
-        c = Canvas(V.WIDGET_W, V.COMPACT_H if compact else V.WIDGET_H, 1.5)
+        c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True}), 1.5)
         m = model("sand", compact=compact, update="تحديث", city="المدينة المنورة")
         V.draw_widget(c, UI(), m)
         V.draw_widget_dynamic(c, m)
         c.save_png(os.path.join(OUT, f"update{'_compact' if compact else ''}.png"))
-    for tab in range(4):
+    for tab in range(5):
         c = Canvas(V.SETTINGS_W, V.SETTINGS_H, 1.5)
         V.draw_settings(c, UI(), model("emerald", tab=tab))
         c.save_png(os.path.join(OUT, f"settings_{tab}.png"))
@@ -103,7 +105,7 @@ def render_previews() -> None:
     normal = V.DUAS_H, V.ADHKAR_H
     partial, everything = {0: 1, 4: 2, 10: 4, 11: 37}, {i: a[2] for i, a in enumerate(EVENING_ADHKAR)}
     for name in THEMES:
-        for kind, draw, tabs, tall in (("duas", V.draw_duas, len(DUAS_CATEGORIES), 1060), ("adhkar", V.draw_adhkar, 2, 2560)):
+        for kind, draw, tabs, tall in (("duas", V.draw_duas, len(DUAS_CATEGORIES) + 1, 1260), ("adhkar", V.draw_adhkar, 3, 2560)):
             for tab in range(tabs):
                 V.DUAS_H = V.ADHKAR_H = tall
                 c = Canvas(V.DUAS_W, tall, 1.0)

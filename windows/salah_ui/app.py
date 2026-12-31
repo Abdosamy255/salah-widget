@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import byref, c_void_p, wintypes
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import math
-import random
 import threading
 import time
 import traceback
 from types import SimpleNamespace
 
 from prayer_times import (
-    CITIES, OBLIGATORY_PRAYERS, PRAYER_LABELS_AR, calculate_prayer_times, format_time_12h_ar,
+    CITIES, calculate_prayer_times, format_time_12h_ar,
     get_next_prayer,
     get_upcoming_occasions, gregorian_to_hijri_ar,
 )
@@ -26,17 +25,19 @@ from . import views, win
 from .core import (
     ADHAN_DIR, Player, adhan_path, alert_sounds, pick_sound_file,
     FROZEN, NEW_EXE, clean_after_update, replace_running_exe,
-    DUAS_CATEGORIES, EVENING_ADHKAR, ICON_PATH, MORNING_ADHKAR, STARTUP_LABEL, adhkar_day, app_command,
-    compute_prayer_progress, copy_text_to_clipboard, dump_adhkar_progress, ensure_tray_icon, finished_count,
+    ICON_PATH, STARTUP_LABEL, adhkar_day, app_command,
+    compute_prayer_progress, copy_text_to_clipboard, ensure_tray_icon,
     is_evening_period, is_startup_enabled, load_adhkar_progress, load_settings, log_msg, play_gentle_chime,
-    reading_seconds, reminder_pool, repair_startup, save_settings, set_startup_enabled,
+    repair_startup, save_settings, set_startup_enabled,
 )
 from .gfx import Canvas
+from .habits import HABIT_ACTIONS, PRAYER_CARDS, Habits
 from .theme import get_theme
 
-TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER = range(1, 10)
+TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER, \
+    DUA_TIMER, TASBIH_TIMER = range(1, 12)
+TIMERS = {"next": NEXT_TIMER, "reset": RESET_TIMER, "dua": DUA_TIMER, "tasbih": TASBIH_TIMER}
 LOCATED, UPDATE_CHANGED, SOUND_CHANGED = 0, 1, 2  # what a WM_APP_WAKE from a worker thread is about
-PRAYER_CARDS = ("prayer", "adhan")  # nothing else may cover these
 UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 
 
@@ -50,8 +51,7 @@ class WidgetWindow(win.GlassWindow):
         self._press = None
         self._moved = False
         self._morph = None
-        compact = bool(app.settings["compact"])
-        h = views.COMPACT_H if compact else views.WIDGET_H
+        h = views.widget_height(app.settings)
         x, y, scale = app.initial_position(h)
         topmost = bool(app.settings["always_on_top"])
         super().__init__(
@@ -74,12 +74,13 @@ class WidgetWindow(win.GlassWindow):
             theme=a.theme, glass=a.settings["glass"], compact=bool(a.settings["compact"]),
             now=a.now, today=a.schedule, next=a.next, progress=a.progress, city=str(a.settings["city"]),
             date_line=a.date_line, occasion=a.occasion_text, adhkar_evening=a.adhkar_evening,
-            adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, act=a)
+            adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, meal=a.meal,
+            tasbih_on=bool(a.settings["tasbih_on"]), tasbih=a.tasbih, tasbih_armed=a.tasbih_armed, act=a)
 
     def _key(self):
         a = self.app
         return (a.now.date(), a.next.prayer_time, sum(t <= a.now for t in a.schedule.values()),
-                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label)
+                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label, a.tasbih, a.meal, a.date_line)
 
     def draw(self) -> None:
         if self._morph:
@@ -109,8 +110,7 @@ class WidgetWindow(win.GlassWindow):
 
     # ---- full <-> compact: the height glides while the two layouts cross-fade
     def morph(self) -> None:
-        compact = bool(self.app.settings["compact"])
-        new_h = views.COMPACT_H if compact else views.WIDGET_H
+        new_h = views.widget_height(self.app.settings)
         if new_h == self.h:
             return
         old = Canvas(self.w, max(self.h, new_h), self.scale)
@@ -315,6 +315,11 @@ class Host(win.Window):
                 app.disarm_reset()
             elif wparam == NEXT_TIMER:
                 app.step_adhkar_page(1)
+            elif wparam == DUA_TIMER:
+                app.stop_timer("dua")
+                app.disarm_dua()
+            elif wparam == TASBIH_TIMER:
+                app.disarm_tasbih()
             elif wparam == UPDATE_TIMER:
                 app.check_update()
             return 0
@@ -338,7 +343,7 @@ class Host(win.Window):
         return None
 
 
-class App:
+class App(Habits):
     def __init__(self, start_hidden: bool = False) -> None:
         self.settings = load_settings()
         self.theme = get_theme(self.settings["theme"])
@@ -348,15 +353,8 @@ class App:
         self.occasions_win = None
         self.duas_win = None
         self.adhkar_win = None
-        self.copied_dua = ""
-        self.adhkar_counts_morning: dict[int, int] = {}
-        self.adhkar_counts_evening: dict[int, int] = {}
-        self.adhkar_evening = False
-        self.reset_armed = False
-        self._adhkar_day = ""
-        self._tap_pause = 0.0             # taps are ignored until then, while the list moves on
-        self._reminders: list[tuple[str, str, str]] = []
-        self._dua_bag: list[tuple[str, str, str]] = []
+        self.input_win = None
+        self.init_habits()
         self.toast = None
         self.toast_kind = ""
         self.quitting = False
@@ -408,10 +406,10 @@ class App:
         self.schedule = self.today if day == self.now.date() else calculate_prayer_times(day, s["lat"], s["lng"], **args)
         if self._day != self.now.date():
             self._day = self.now.date()
-            self.date_line = views.date_line(self.now, gregorian_to_hijri_ar(self._day))
-            self.occasions = get_upcoming_occasions(self._day)
-            top = self.occasions[0]
-            self.occasion_text = views.occasion_phrase(top.days_remaining, top.name)
+            shift = int(s["hijri_shift"])
+            self.date_line = views.date_line(self.now, gregorian_to_hijri_ar(self._day + timedelta(days=shift)))
+            self.occasions = get_upcoming_occasions(self._day, shift)
+            self.new_day()
             prefix = self._day.isoformat()
             self.notified = {e for e in self.notified if e.startswith(prefix)}
         self.adhkar_evening = is_evening_period(self.now, self.today["Fajr"], self.today["Asr"])
@@ -419,12 +417,15 @@ class App:
         if day != self._adhkar_day:  # first run, or a new day began at Fajr
             self._adhkar_day = day
             self.adhkar_counts_morning, self.adhkar_counts_evening = load_adhkar_progress(s["adhkar_progress"], day)
+            self.load_day()
             if self.adhkar_win:
                 self.adhkar_win.refresh()
+        self.compute_habits()
 
     def tick(self) -> None:
         self.compute()
         self.check_alerts()
+        self.check_habits()
         self.tray.set_tip(f"{self.next.arabic_name} {format_time_12h_ar(self.next.prayer_time)} - {self.settings['city']}")
         if self.widget and self.visible:
             self.widget.tick()
@@ -433,30 +434,14 @@ class App:
             delay = 4000  # nothing to draw; still well inside every alert window
         win.user32.SetTimer(self.host.hwnd, TICK_TIMER, delay, None)
 
-    def check_alerts(self) -> None:
-        for key in OBLIGATORY_PRAYERS:
-            at = self.today[key]
-            left = (at - self.now).total_seconds()
-            name = PRAYER_LABELS_AR[key]
-            for kind, enabled, due, title, body in (
-                ("pre10", "alert_pre_10m", 570 <= left <= 605, f"اقتربت صلاة {name}",
-                 f"باقي 10 دقائق على الأذان ({format_time_12h_ar(at)})"),
-                ("adhan", "alert_adhan", -25 <= left <= 0, f"حان الآن وقت صلاة {name}",
-                 "حيّ على الصلاة، تقبّل الله منك"),
-            ):
-                event = f"{at.date().isoformat()}:{key}:{kind}"
-                if due and self.settings[enabled] and event not in self.notified:
-                    self.notified.add(event)
-                    self.prayer_toast(title, body, key, kind)
-
     # ---- toasts
     def prayer_toast(self, title: str, body: str, key: str, kind: str, trial: bool = False) -> None:
-        sounds = []
-        if key != "Fajr" or self.settings["adhan_fajr"] or trial:
+        sounds, quiet = [], not trial and self.quiet()
+        if not quiet and (key != "Fajr" or self.settings["adhan_fajr"] or trial):
             sounds = alert_sounds(self.settings, self.library, key, kind)
         if sounds:
             self.player.play(sounds, float(self.settings["adhan_volume"]))
-        elif self.settings["alert_sound"]:
+        elif self.settings["alert_sound"] and not quiet:
             play_gentle_chime()
         if kind == "adhan" and adhan_path(self.settings, self.library) in sounds:
             shown = self.show_toast("adhan", title, body, key, 900.0, self.stop_sound)  # until the adhan ends
@@ -513,25 +498,6 @@ class App:
         self.open_settings()
         self.settings_win.tab = views.SOUND_TAB
         self.settings_win.refresh()
-
-    def show_dhikr(self, automatic: bool = False) -> None:
-        if automatic and (not self.settings["dhikr_enabled"]
-                          or (self.toast and self.toast_kind in PRAYER_CARDS)):
-            return  # never cover a prayer alert
-        if not self._reminders:  # like a shuffled deck: nothing repeats until all were shown
-            self._reminders = reminder_pool(bool(self.settings["include_duas_in_dhikr"]))
-            random.shuffle(self._reminders)
-        title, body, icon_name = self._reminders.pop()
-        self.show_toast("dhikr", title, body, icon_name, reading_seconds(body))
-
-    def show_dua(self) -> None:
-        """Show a dua from the category that is open in the library."""
-        _, title, items = DUAS_CATEGORIES[self.duas_win.tab if self.duas_win else 0]
-        if not self._dua_bag or self._dua_bag[0][0] != title:
-            self._dua_bag = [(title, body, "book") for body, _ in items]
-            random.shuffle(self._dua_bag)
-        title, body, icon_name = self._dua_bag.pop()
-        self.show_toast("dhikr", title, body, icon_name, reading_seconds(body))
 
     def copy_dua(self, rid: str, body: str) -> None:
         if copy_text_to_clipboard(body):
@@ -648,8 +614,7 @@ class App:
             self.schedule_dhikr()
         if key == "check_updates":
             win.user32.SetTimer(self.host.hwnd, UPDATE_TIMER, 1000, None)
-        if key == "include_duas_in_dhikr":
-            self._reminders.clear()  # deal a new deck with the new choice
+        self.habit_setting_changed(key)
         self.compute()
         self.refresh_all()
 
@@ -802,110 +767,59 @@ class App:
                 self.show_toast("notice", "تم تحديث البرنامج" if before else "أهلًا بك",
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
-                self.show_toast("notice", "تم تحديث البرنامج", f"أنت الآن على الإصدار {VERSION}", "check", 10.0)
+                self.show_toast("notice", f"تم التحديث إلى {VERSION}",
+                                "جديد: السبحة، وأدعيتك الخاصة، وأذكار بعد الصلاة، ووضع رمضان. اضغط هنا لتشوفها",
+                                "check", 20.0, self.open_extras)
             save_settings(self.settings)
 
-    # ---- morning and evening adhkar
-    def adhkar_done(self, is_evening: bool) -> int:
-        return (finished_count(EVENING_ADHKAR, self.adhkar_counts_evening) if is_evening
-                else finished_count(MORNING_ADHKAR, self.adhkar_counts_morning))
+    # ---- what habits.py needs from this system
+    def start_timer(self, name: str, ms: int) -> None:
+        win.user32.SetTimer(self.host.hwnd, TIMERS[name], ms, None)
 
-    def _adhkar_changed(self) -> None:
-        self.settings["adhkar_progress"] = dump_adhkar_progress(
-            self._adhkar_day, self.adhkar_counts_morning, self.adhkar_counts_evening)
+    def stop_timer(self, name: str) -> None:
+        win.user32.KillTimer(self.host.hwnd, TIMERS[name])
+
+    def save_soon(self) -> None:
         win.user32.SetTimer(self.host.hwnd, SAVE_TIMER, 400, None)
-        if self.adhkar_win:
-            self.adhkar_win.refresh()
-        if self.widget and self.visible:
-            self.widget.tick()  # redraws its tile only when a dhikr was finished
 
-    def tap_adhkar(self, is_evening: bool, idx: int) -> None:
-        items = EVENING_ADHKAR if is_evening else MORNING_ADHKAR
-        counts = self.adhkar_counts_evening if is_evening else self.adhkar_counts_morning
-        target = items[idx][2]
-        if counts.get(idx, 0) >= target or time.perf_counter() < self._tap_pause:
-            return
-        counts[idx] = counts.get(idx, 0) + 1
-        self.disarm_reset()
-        if self.adhkar_win:
-            self.adhkar_win.ui.pulse(f"adhkar:{int(is_evening)}:{idx}")
-        self._adhkar_changed()
-        if counts[idx] == target and self.adhkar_done(is_evening) < len(items):
-            # Let the tick be seen, then glide on; a tap meant for the finished card is ignored.
-            self._tap_pause = time.perf_counter() + 1.0
-            self._move_on_soon()
+    def is_busy(self) -> bool:
+        return win.screen_is_busy()
 
-    def _move_on_soon(self) -> None:
-        win.user32.SetTimer(self.host.hwnd, NEXT_TIMER, 550, None)
+    def open_url(self, url: str) -> None:
+        win.shell32.ShellExecuteW(None, "open", url, None, None, 1)
 
-    def step_adhkar_page(self, delta: int) -> None:
-        """Bring the next unfinished dhikr to the top; with -1, go back a few cards."""
-        win.user32.KillTimer(self.host.hwnd, NEXT_TIMER)
-        dialog = self.adhkar_win
-        if not dialog:
-            return
-        evening = dialog.tab == 1
-        items = EVENING_ADHKAR if evening else MORNING_ADHKAR
-        counts = self.adhkar_counts_evening if evening else self.adhkar_counts_morning
-        tops = [dialog.ui.anchors[f"adhkar:{int(evening)}:{i}"][0] for i in range(len(items))]
-        here = max((i for i, top in enumerate(tops) if top <= dialog.ui.scroll_target + 1), default=0)
-        if delta < 0:
-            goal = max(0, here - views.ADHKAR_PER_PAGE)
-        else:
-            left = [i for i, (_, _, target) in enumerate(items) if counts.get(i, 0) < target]
-            if not left:
-                return
-            goal = next((i for i in left if i > here), left[0])
-            if min(tops[goal], dialog.ui.scroll_max) == dialog.ui.scroll_target:
-                goal = left[0]  # already at the end of the list: go back to what was skipped
-        dialog.ui.scroll_to(tops[goal])
-        dialog.refresh()
+    def remake_widget(self) -> None:
+        self.widget.destroy()
+        self.make_widget()
 
-    def disarm_reset(self) -> None:
-        win.user32.KillTimer(self.host.hwnd, RESET_TIMER)
-        if self.reset_armed:
-            self.reset_armed = False
-            if self.adhkar_win:
-                self.adhkar_win.refresh()
+    def ask_text(self, title: str, text: str, done) -> None:
+        if self.input_win:
+            self.input_win.destroy()
+        work, scale = self.current_monitor()
 
-    def reset_adhkar(self, is_evening: bool) -> None:
-        """The first click asks, the second one within three seconds clears the counts."""
-        if not self.reset_armed:
-            self.reset_armed = True
-            win.user32.SetTimer(self.host.hwnd, RESET_TIMER, 3000, None)
-            return
-        self.disarm_reset()
-        (self.adhkar_counts_evening if is_evening else self.adhkar_counts_morning).clear()
-        if self.adhkar_win:
-            self.adhkar_win.ui.scroll_to(0)
-        self._adhkar_changed()
+        def closed(box) -> None:
+            if self.input_win is box:
+                self.input_win = None
+
+        self.input_win = win.TextInput(title, text, "حفظ", "إلغاء", work, scale, self.theme, done, closed)
 
     # ---- dialogs and menu
     def dialog_model(self, dialog):
         def _set_tab(i: int) -> None:
             dialog.tab = i
-            dialog.ui.scroll = dialog.ui.scroll_target = 0.0
-            if dialog is self.duas_win:
-                self.copied_dua = ""
-            if dialog is self.adhkar_win:
-                self.disarm_reset()
-                win.user32.KillTimer(self.host.hwnd, NEXT_TIMER)
-                self.show_first_unfinished()
+            self.tab_chosen(dialog)
 
         act = SimpleNamespace(
             close=dialog.destroy, set_tab=_set_tab,
             **{n: getattr(self, n) for n in (
-                "put", "toggle", "set_city", "set_glass", "set_size", "detect", "test_prayer", "show_dhikr",
-                "show_dua", "copy_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
+                "put", "toggle", "set_city", "set_glass", "set_size", "detect", "test_prayer", *HABIT_ACTIONS,
                 "toggle_compact", "toggle_topmost", "toggle_startup", "choose_voice", "stop_sound")})
         return SimpleNamespace(
             theme=self.theme, glass=self.settings["glass"], settings=self.settings, tab=dialog.tab,
             city=str(self.settings["city"]), loc_note=self.loc_note, loc_ok=self.loc_ok,
             library=self.library, playing=self.player.playing,
             detecting=self.detecting, startup=is_startup_enabled(), occasions=self.occasions,
-            copied_dua=self.copied_dua, reset_armed=self.reset_armed,
-            adhkar_counts_morning=self.adhkar_counts_morning,
-            adhkar_counts_evening=self.adhkar_counts_evening, act=act)
+            **self.model_extras(), act=act)
 
     def open_settings(self) -> None:
         if self.settings_win:
@@ -932,19 +846,9 @@ class App:
         if self.adhkar_win:
             self.adhkar_win.bring_to_front()
         else:
-            self.adhkar_win = Dialog(self, "أذكار الصباح والمساء", views.ADHKAR_W, views.ADHKAR_H,
+            self.adhkar_win = Dialog(self, "الأذكار", views.ADHKAR_W, views.ADHKAR_H,
                                      views.draw_adhkar, tab=int(self.adhkar_evening))
             self.show_first_unfinished()
-
-    def show_first_unfinished(self) -> None:
-        """Continue where the user stopped instead of starting from the top."""
-        dialog = self.adhkar_win
-        dialog.refresh()  # measures the list
-        items = EVENING_ADHKAR if dialog.tab == 1 else MORNING_ADHKAR
-        counts = self.adhkar_counts_evening if dialog.tab == 1 else self.adhkar_counts_morning
-        first = next((i for i, (_, _, target) in enumerate(items) if counts.get(i, 0) < target), 0)
-        dialog.ui.scroll_to(dialog.ui.anchors[f"adhkar:{dialog.tab}:{first}"][0], smooth=False)
-        dialog.refresh()
 
     def dialog_closed(self, dialog) -> None:
         if self.settings_win is dialog:
@@ -960,8 +864,9 @@ class App:
         s = self.settings
         command = win.popup_menu(self.host.hwnd, ([("stop_sound", "إيقاف الصوت", False), None] if self.player.playing else []) + [
             ("toggle_show", "إخفاء الويدجت" if self.visible else "إظهار الويدجت", False),
-            ("open_adhkar", "أذكار الصباح والمساء", False),
+            ("open_adhkar", "الأذكار", False),
             ("open_duas", "الأدعية المختارة", False),
+            ("add_dua", "أضف دعاءً من عندك", False),
             ("open_occasions", "المناسبات الإسلامية", False),
             ("show_dhikr", "اعرض ذكرًا أو دعاءً الآن", False),
             ("open_settings", "الإعدادات", False),
@@ -987,7 +892,7 @@ class App:
         self.player.stop()
         save_settings(self.settings)
         self.tray.remove()
-        for w in (self.toast, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.widget):
+        for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.widget):
             if w:
                 w.destroy()
         win.user32.PostQuitMessage(0)

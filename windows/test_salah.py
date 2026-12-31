@@ -217,7 +217,7 @@ class TestInterface(unittest.TestCase):
         for tab_idx in range(len(DUAS_CATEGORIES)):
             model = SimpleNamespace(
                 theme=get_theme("royal"), glass=0.9, tab=tab_idx,
-                copied_dua="", act=act,
+                copied_dua="", my_duas=[], dua_armed=-1, act=act,
             )
             draw_duas(canvas, ui, model)
             self.assertGreater(sum(1 for b in canvas.pixels()[3::4] if b > 128), 1000)
@@ -247,7 +247,7 @@ class TestInterface(unittest.TestCase):
                 model = SimpleNamespace(
                     theme=get_theme("royal"), glass=0.9, tab=tab_idx,
                     adhkar_page=pg, adhkar_counts_morning={0: 1},
-                    adhkar_counts_evening={1: 1}, act=act,
+                    adhkar_counts_evening={1: 1}, after_counts={}, act=act,
                 )
                 draw_adhkar(canvas, ui, model)
                 self.assertGreater(sum(1 for b in canvas.pixels()[3::4] if b > 128), 1000)
@@ -263,9 +263,11 @@ class TestAdhkarAndDuas(unittest.TestCase):
 
         noop = lambda *a, **kw: None
         act = SimpleNamespace(**{n: noop for n in (
-            "close", "set_tab", "copy_dua", "show_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar")})
+            "close", "set_tab", "copy_dua", "show_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
+            "add_dua", "edit_dua", "delete_dua")})
         model = SimpleNamespace(theme=get_theme("sand"), glass=0.8, tab=0, copied_dua="", act=act,
-                                adhkar_counts_morning={}, adhkar_counts_evening={}, reset_armed=False)
+                                adhkar_counts_morning={}, adhkar_counts_evening={}, reset_armed=False, after_counts={},
+                                after_name="الظهر", my_duas=["دعاء كتبته بنفسي " * 12] * 5, dua_armed=-1)
         model.__dict__.update(extra)
         return model
 
@@ -279,12 +281,12 @@ class TestAdhkarAndDuas(unittest.TestCase):
 
     def test_every_text_keeps_its_words_and_fits_its_card(self) -> None:
         from salah_ui import views
-        from salah_ui.core import ALL_DUAS, EVENING_ADHKAR, MORNING_ADHKAR
+        from salah_ui.core import ALL_DUAS, AFTER_ADHKAR, EVENING_ADHKAR, MORNING_ADHKAR
         from salah_ui.gfx import Canvas
 
         canvas = Canvas(1, 1)
         width = views.DUAS_W - 40 - 48
-        for body in [b for _, b in ALL_DUAS] + [b for _, b, _ in MORNING_ADHKAR + EVENING_ADHKAR]:
+        for body in [b for _, b in ALL_DUAS] + [b for _, b, _ in MORNING_ADHKAR + EVENING_ADHKAR + AFTER_ADHKAR]:
             lines = views.reading_lines(canvas, body, width)
             self.assertEqual(" ".join(lines), body)
             self.assertTrue(all(canvas.measure(line, views.TEXT_SIZE, "n") <= width for line in lines))
@@ -296,7 +298,7 @@ class TestAdhkarAndDuas(unittest.TestCase):
         from salah_ui.ui import UI
 
         canvas = Canvas(views.DUAS_W, views.DUAS_H)
-        for draw, tabs in ((views.draw_duas, len(DUAS_CATEGORIES)), (views.draw_adhkar, 2)):
+        for draw, tabs in ((views.draw_duas, len(DUAS_CATEGORIES) + 1), (views.draw_adhkar, 3)):
             for tab in range(tabs):
                 ui, model = UI(), self._model(tab=tab)
                 draw(canvas, ui, model)
@@ -343,13 +345,15 @@ class TestAdhkarAndDuas(unittest.TestCase):
         from salah_ui import app as app_module
         from salah_ui.core import EVENING_ADHKAR
 
-        app = SimpleNamespace(adhkar_counts_morning={}, adhkar_counts_evening={}, adhkar_win=None, _tap_pause=0.0)
+        app = SimpleNamespace(adhkar_counts_morning={}, adhkar_counts_evening={}, adhkar_win=None, _tap_pause=0.0,
+                              after_counts={})
+        app.adhkar_list = lambda tab: app_module.App.adhkar_list(app, tab)
         app.adhkar_done = lambda evening: app_module.App.adhkar_done(app, evening)
-        app.disarm_reset, app._adhkar_changed, app._move_on_soon = mock.Mock(), mock.Mock(), mock.Mock()
+        app.disarm_reset, app._adhkar_changed, app.start_timer = mock.Mock(), mock.Mock(), mock.Mock()
         for _ in range(5):  # the card needs three taps, the rest must not count
             app_module.App.tap_adhkar(app, True, 4)
         self.assertEqual(app.adhkar_counts_evening, {4: 3})
-        app._move_on_soon.assert_called_once_with()
+        app.start_timer.assert_called_once_with("next", 550)
         app_module.App.tap_adhkar(app, True, 5)  # too soon after the finished card
         self.assertNotIn(5, app.adhkar_counts_evening)
         app.adhkar_counts_evening = {i: t for i, (_, _, t) in enumerate(EVENING_ADHKAR)}
@@ -366,7 +370,7 @@ class TestAlerts(unittest.TestCase):
         lat, lng = CITIES["المنيا"]
         today = calculate_prayer_times(date(2026, 12, 30), lat, lng, tz_offset_hours=2.0)
         fired: list[tuple[datetime, str]] = []
-        app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True})
+        app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True}, ramadan_day=0)
         app.prayer_toast = lambda title, body, key, kind: fired.append((app.now, key))
         app.now = datetime(2026, 12, 30)
         while app.now.day == 30:  # a whole day at the slowest tick the app uses

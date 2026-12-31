@@ -16,6 +16,8 @@ import winreg
 import adhan
 from prayer_times import CITIES, OBLIGATORY_PRAYERS, calculate_prayer_times
 
+from .extras import EXTRA_SETTINGS, after_prayer_adhkar, clean_duas
+
 FROZEN = bool(getattr(sys, "frozen", False))
 SCRIPT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
               else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -128,7 +130,7 @@ DUAS_CATEGORIES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         "أدعية الرزق والبركة",
         (
             (
-                "اللَّهُمَّ رَبَّ السَّمَاوَاتِ وَرَبَّ الْأَرْضِ وَرَبَّ الْعَرْشِ الْعَظِيمِ، أَنْتَ الْأَوَّلُ فَلَيْسَ قَبْلَكَ شَيْءٌ، وَأَنْتَ الْآخِرُ فَلَيْسَ بَعْدَكَ شَيْءٌ، اقْضِ عَنَّا الدَّيْنَ وَأَغْنِنَا مِنَ الْفَقْرِ",
+                "اللَّهُمَّ رَبَّ السَّمَاوَاتِ وَرَبَّ الْأَرْضِ وَرَبَّ الْعَرْشِ الْعَظِيمِ، رَبَّنَا وَرَبَّ كُلِّ شَيْءٍ، فَالِقَ الْحَبِّ وَالنَّوَى، وَمُنْزِلَ التَّوْرَاةِ وَالْإِنْجِيلِ وَالْفُرْقَانِ، أَعُوذُ بِكَ مِنْ شَرِّ كُلِّ شَيْءٍ أَنْتَ آخِذٌ بِنَاصِيَتِهِ، اللَّهُمَّ أَنْتَ الْأَوَّلُ فَلَيْسَ قَبْلَكَ شَيْءٌ، وَأَنْتَ الْآخِرُ فَلَيْسَ بَعْدَكَ شَيْءٌ، وَأَنْتَ الظَّاهِرُ فَلَيْسَ فَوْقَكَ شَيْءٌ، وَأَنْتَ الْبَاطِنُ فَلَيْسَ دُونَكَ شَيْءٌ، اقْضِ عَنَّا الدَّيْنَ، وَأَغْنِنَا مِنَ الْفَقْرِ",
                 "صحيح مسلم",
             ),
             (
@@ -227,7 +229,7 @@ _SHARED_ADHKAR_TAIL: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "التسبيح والتحميد",
-        "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
+        "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ",
         100,
     ),
 )
@@ -261,6 +263,8 @@ EVENING_ADHKAR: tuple[tuple[str, str, int], ...] = (
     ),
     *_SHARED_ADHKAR_TAIL,
 )
+
+AFTER_ADHKAR = after_prayer_adhkar(_SHARED_ADHKAR_HEAD[0][1])
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +442,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "adhkar_progress": {},
     "pos_x": None,
     "pos_y": None,
+    **EXTRA_SETTINGS,
 }
 
 
@@ -452,7 +457,8 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
         pass
     # A hand-edited or damaged value falls back to its default instead of crashing.
     for key, low, high in (("minute_offset", -15, 15), ("dhikr_interval_min", 5, 240), ("glass", 0.55, 1.0),
-                           ("adhan_volume", 0.1, 1.0), ("widget_size", 0.7, 1.6)):
+                           ("adhan_volume", 0.1, 1.0), ("widget_size", 0.7, 1.6),
+                           ("after_prayer_min", 5, 60), ("hijri_shift", -2, 2)):
         kind = type(DEFAULT_SETTINGS[key])
         try:
             cfg[key] = kind(max(low, min(high, kind(cfg[key]))))
@@ -462,6 +468,7 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
         cfg["lat"], cfg["lng"] = float(cfg["lat"]), float(cfg["lng"])
     except (TypeError, ValueError):
         cfg["lat"], cfg["lng"] = CITIES.get(str(cfg.get("city")), CITIES["القاهرة"])
+    cfg["my_duas"] = clean_duas(cfg["my_duas"])
     return cfg
 
 

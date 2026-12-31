@@ -13,6 +13,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+uxtheme = ctypes.WinDLL("uxtheme")
 
 H, U, L, W = wintypes.HWND, wintypes.UINT, wintypes.LPARAM, wintypes.WPARAM
 LRESULT = c_ssize_t
@@ -141,6 +142,19 @@ for _n, _a, _r in (
     ("GetWindowThreadProcessId", [H, POINTER(wintypes.DWORD)], wintypes.DWORD),
     ("GetKeyState", [c_int], ctypes.c_short),
     ("GetSystemMetrics", [c_int], c_int),
+    ("IsDialogMessageW", [H, POINTER(wintypes.MSG)], wintypes.BOOL),
+    ("SendMessageW", [H, U, c_void_p, L], LRESULT),
+    ("SetFocus", [H], H),
+    ("GetForegroundWindow", [], H),
+    ("GetShellWindow", [], H),
+    ("GetClassNameW", [H, wintypes.LPWSTR, c_int], c_int),
+    ("IsZoomed", [H], wintypes.BOOL),
+    ("MonitorFromWindow", [H, wintypes.DWORD], c_void_p),
+    ("GetClientRect", [H, POINTER(wintypes.RECT)], wintypes.BOOL),
+    ("FillRect", [c_void_p, POINTER(wintypes.RECT), c_void_p], c_int),
+    ("AdjustWindowRectEx", [POINTER(wintypes.RECT), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.BOOL),
+    ("GetWindowTextLengthW", [H], c_int),
+    ("GetWindowTextW", [H, wintypes.LPWSTR, c_int], c_int),
 ):
     _sig(user32, _n, _a, _r)
 
@@ -154,6 +168,13 @@ _sig(shell32, "Shell_NotifyIconW", [wintypes.DWORD, POINTER(NOTIFYICONDATAW)])
 _sig(shell32, "SetCurrentProcessExplicitAppUserModelID", [wintypes.LPCWSTR], ctypes.c_long)
 _sig(dwmapi, "DwmSetWindowAttribute", [H, wintypes.DWORD, c_void_p, wintypes.DWORD], ctypes.c_long)
 _sig(dwmapi, "DwmExtendFrameIntoClientArea", [H, POINTER(_Margins)], ctypes.c_long)
+
+_sig(shell32, "SHQueryUserNotificationState", [POINTER(c_int)], ctypes.c_long)
+_sig(uxtheme, "SetWindowTheme", [H, wintypes.LPCWSTR, wintypes.LPCWSTR], ctypes.c_long)
+_sig(gdi32, "CreateSolidBrush", [wintypes.DWORD], c_void_p)
+_sig(gdi32, "SetTextColor", [c_void_p, wintypes.DWORD], wintypes.DWORD)
+_sig(gdi32, "SetBkColor", [c_void_p, wintypes.DWORD], wintypes.DWORD)
+_sig(gdi32, "CreateFontW", [c_int] * 5 + [wintypes.DWORD] * 8 + [wintypes.LPCWSTR], c_void_p)
 
 HINSTANCE = kernel32.GetModuleHandleW(None)
 
@@ -660,6 +681,107 @@ class TrayIcon:
         shell32.Shell_NotifyIconW(2, byref(self._data(0)))
 
 
+def screen_is_busy() -> bool:
+    """A film, a game or a presentation fills the screen.
+
+    Windows has a ready answer for this, but it also says "busy" for any see-through overlay that
+    covers the screen, and a wrong "yes" would silence the adhan. So only its clear cases count
+    (a game that owns the screen, presentation mode); otherwise the window in front is measured.
+    """
+    state = c_int()
+    if shell32.SHQueryUserNotificationState(byref(state)) == 0 and state.value in (3, 4):
+        return True
+    hwnd, area, screen = user32.GetForegroundWindow(), wintypes.RECT(), MONITORINFO(cbSize=sizeof(MONITORINFO))
+    if not hwnd or hwnd == user32.GetShellWindow() or not user32.GetWindowRect(hwnd, byref(area)):
+        return False
+    name = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(hwnd, name, 64)
+    if name.value in ("Progman", "WorkerW", "XamlExplorerHostIslandWindow"):  # the desktop, Alt+Tab
+        return False
+    if user32.IsZoomed(hwnd) and user32.GetWindowLongPtrW(hwnd, -16) & 0xC00000:
+        return False  # only maximized, with a taskbar that hides itself
+    user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), byref(screen))
+    full = screen.rcMonitor
+    return (area.left <= full.left and area.top <= full.top
+            and area.right >= full.right and area.bottom >= full.bottom)
+
+
+class TextInput(Window):
+    """A small window with a native text field, so every keyboard and paste works as usual."""
+
+    class_name = "SalahWidgetInput"
+    open_hwnd = 0
+    SAVE, CANCEL, EDIT = 1, 2, 3
+
+    def __init__(self, title, text, save, cancel, work, scale, theme, done, closed) -> None:
+        self.done, self.closed = done, closed
+        px = lambda n: round(n * scale)
+        swap = lambda argb: (argb & 0xFF) << 16 | argb & 0xFF00 | argb >> 16 & 0xFF  # to COLORREF
+        self.ink, self.back, self.field = swap(theme.text), swap(theme.bg2), swap(theme.bg)
+        self.brush, self.field_brush = gdi32.CreateSolidBrush(self.back), gdi32.CreateSolidBrush(self.field)
+        self.font = gdi32.CreateFontW(-px(18), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+        self.small = gdi32.CreateFontW(-px(14), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+        style, ex = 0x00C80000 | 0x80000000, 0x00400000 | WS_EX_TOPMOST  # caption, system menu; right-to-left
+        frame = wintypes.RECT(0, 0, px(460), px(236))
+        user32.AdjustWindowRectEx(byref(frame), style, False, ex)
+        w, h = frame.right - frame.left, frame.bottom - frame.top
+        self.create(title, (work.left + work.right - w) // 2, (work.top + work.bottom - h) // 2, w, h, style, ex)
+        dark = c_int(1 if theme.dark else 0)
+        dwmapi.DwmSetWindowAttribute(self.hwnd, 20, byref(dark), 4)
+        dwmapi.DwmSetWindowAttribute(self.hwnd, 35, byref(c_int(self.back)), 4)  # Windows 11: the title bar too
+
+        def child(kind, label, id, x, y, cw, ch, extra, font, exstyle=0) -> int:
+            hwnd = user32.CreateWindowExW(exstyle, kind, label, 0x50010000 | extra, px(x), px(y), px(cw), px(ch),
+                                          self.hwnd, c_void_p(id), HINSTANCE, None)
+            user32.SendMessageW(hwnd, 0x30, font, 1)
+            if theme.dark:
+                uxtheme.SetWindowTheme(hwnd, "DarkMode_Explorer", None)
+            return hwnd
+
+        # multi-line, Enter starts a new line, scrolls by itself; the parent mirrors the coordinates
+        self.edit = child("EDIT", text, self.EDIT, 18, 18, 424, 146, 0x00201044, self.font, 0x00002000)
+        child("BUTTON", save, self.SAVE, 18, 182, 130, 36, 1, self.small)
+        child("BUTTON", cancel, self.CANCEL, 158, 182, 110, 36, 0, self.small)
+        user32.SendMessageW(self.edit, 0xC5, 2000, 0)
+        user32.SendMessageW(self.edit, 0xB1, len(text), len(text))
+        TextInput.open_hwnd = self.hwnd
+        user32.ShowWindow(self.hwnd, 5)
+        user32.SetForegroundWindow(self.hwnd)
+        user32.SetFocus(self.edit)
+
+    def text(self) -> str:
+        n = user32.GetWindowTextLengthW(self.edit)
+        buffer = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(self.edit, buffer, n + 1)
+        return buffer.value
+
+    def on_message(self, hwnd, msg, wparam, lparam):
+        if msg == 0x111 and wparam & 0xFFFF in (self.SAVE, self.CANCEL):  # WM_COMMAND
+            text = self.text() if wparam & 0xFFFF == self.SAVE else None
+            self.destroy()
+            if text is not None:
+                self.done(text)
+            return 0
+        if msg in (0x133, 0x135):  # the colours of the text field and of what surrounds a button
+            field = msg == 0x133
+            gdi32.SetTextColor(wparam, self.ink)
+            gdi32.SetBkColor(wparam, self.field if field else self.back)
+            return self.field_brush if field else self.brush
+        if msg == WM_ERASEBKGND:
+            area = wintypes.RECT()
+            user32.GetClientRect(hwnd, byref(area))
+            user32.FillRect(wparam, byref(area), self.brush)
+            return 1
+        if msg == WM_DESTROY:
+            TextInput.open_hwnd = 0
+            self.forget()
+            for thing in (self.brush, self.field_brush, self.font, self.small):
+                gdi32.DeleteObject(thing)
+            self.closed(self)
+            return 0
+        return None
+
+
 def load_icon(path: str, size: int = 0) -> int:
     size = size or user32.GetSystemMetrics(49)  # SM_CXSMICON, already DPI-scaled
     return int(user32.LoadImageW(None, path, 1, size, size, 0x10)
@@ -669,5 +791,7 @@ def load_icon(path: str, size: int = 0) -> int:
 def message_loop() -> None:
     msg = wintypes.MSG()
     while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
+        if TextInput.open_hwnd and user32.IsDialogMessageW(TextInput.open_hwnd, byref(msg)):
+            continue  # Tab, Esc and the arrows inside the little input window
         user32.TranslateMessage(byref(msg))
         user32.DispatchMessageW(byref(msg))

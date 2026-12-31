@@ -18,11 +18,13 @@ from prayer_times import (
 from adhan import OWN, VOICES
 from updates import OFFER, VERSION
 
-from .core import DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
+from .core import AFTER_ADHKAR, DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
+from .extras import AFTER_STEPS, BEADS
 from .icons import ICONS, icon
 from .theme import THEMES, fade, mix
 
 WIDGET_W, WIDGET_H, COMPACT_H = 312, 514, 104
+TASBIH_H = 48                         # what the counter adds to the full widget
 SETTINGS_W, SETTINGS_H = 480, 660
 OCCASIONS_W, OCCASIONS_H = 440, 640
 DUAS_W, DUAS_H = 520, 710
@@ -60,6 +62,17 @@ def occasion_phrase(days: int, name: str) -> str:
         return f"غدًا {name}"
     after = "يومين" if days == 2 else days_phrase(days)
     return f"{name} بعد {after}"
+
+
+def ramadan_phrase(day: int, occasions) -> str:
+    eid = next(o for o in occasions if o.name.startswith("عيد الفطر"))
+    return f"{day} رمضان  ·  " + occasion_phrase(eid.days_remaining, "العيد")
+
+
+def widget_height(settings) -> float:
+    if settings["compact"]:
+        return COMPACT_H
+    return WIDGET_H + (TASBIH_H if settings["tasbih_on"] else 0)
 
 
 # --------------------------------------------------------------------------- shared parts
@@ -251,7 +264,7 @@ def _update_button(c, ui, th, m, x, cy, h) -> float:
 def _widget_full_base(c, ui, m) -> None:
     th = m.theme
     W = WIDGET_W
-    glass(c, th, W, WIDGET_H, m.glass)
+    glass(c, th, W, WIDGET_H + (TASBIH_H if m.tasbih_on else 0), m.glass)
     _widget_controls(c, ui, th, m, 32, 28, 30)
     room = min(150, W - 45 - _update_button(c, ui, th, m, 106, 26, 22))
 
@@ -264,7 +277,9 @@ def _widget_full_base(c, ui, m) -> None:
     right = x + w - 18
     icon(c, m.next.key, right - 9, y + 27, 19, th.accent, 1.6)
     tomorrow = m.next.prayer_time.date() > m.now.date()
-    c.text("الصلاة القادمة غدًا" if tomorrow else "الصلاة القادمة", right - 25, y + 31, 11.5, th.sub)
+    label = {"iftar": "موعد الإفطار", "suhoor": "آخر وقت السحور"}.get(
+        m.meal, "الصلاة القادمة غدًا" if tomorrow else "الصلاة القادمة")
+    c.text(label, right - 25, y + 31, 11.5, th.accent if m.meal else th.sub)
     c.text(m.next.arabic_name, right, y + 74, 31, th.text, "b")
     label = format_time_12h_ar(m.next.prayer_time)
     tw = c.measure(label, 12.5, "s")
@@ -303,6 +318,39 @@ def _widget_full_base(c, ui, m) -> None:
     icon(c, "calendar", W - 35, y + 17, 15, th.accent, 1.5)
     c.text(m.occasion, W - 50, y + 21.3, fit(c, m.occasion, 11.5, "s", W - 100), th.text, "s")
     icon(c, "back", 32 - 2 * t, y + 17, 14, th.sub, 1.6)
+    if m.tasbih_on:
+        _tasbih(c, ui, m, 16, 506, W - 32, 40)
+
+
+def _tasbih(c, ui, m, x, y, w, h) -> None:
+    """Prayer beads: the whole bar counts, a ring closes after every 33."""
+    th, n = m.theme, m.tasbih
+    ui.region("tasbih", x, y, w, h, m.act.tap_tasbih)
+    t = ui.hover("tasbih")
+    c.rrect(x, y, w, h, 11, fill=mix(th.card_hi, th.press, t), stroke=mix(th.line, th.accent, 0.55 * t))
+    cx, cy = x + w - 25, y + h / 2
+    c.circle(cx, cy, 14, fill=th.active)
+    ripple = ui.pulsing("tasbih")
+    if ripple is not None:
+        c.circle(cx, cy, 14 + 6 * ripple, stroke=fade(th.accent, 0.7 * (1 - ripple)), sw=2)
+    if n:
+        part = (n % BEADS or BEADS) / BEADS
+        c.arc(cx, cy, 15, 0, 359.99, th.track, 2)
+        c.arc(cx, cy, 15, -90, 359.5 * part, th.accent, 2)
+    icon(c, "beads", cx, cy, 16, th.accent, 1.5)
+    c.text("السبحة", x + w - 45, cy + 4.5, 12, th.text, "b")
+    if not n:
+        c.text("اضغط للتسبيح", x + 16, cy + 4.2, 11, th.sub, "r", "l")
+    else:
+        c.text(str(n), x + w / 2 - 8, cy + 6.5, 18, th.accent, "b", "c", rtl=False)
+        armed = m.tasbih_armed
+        label = "تأكيد؟" if armed else "تصفير"
+        rw = 62
+        ui.region("tasbih_reset", x + 6, y + 6, rw, h - 12, m.act.reset_tasbih)
+        rt = ui.hover("tasbih_reset")
+        c.rrect(x + 6, y + 6, rw, h - 12, 7, fill=th.accent if armed else fade(th.press, rt))
+        c.text(label, x + 6 + rw / 2, cy + 4, 11, th.on_accent if armed else mix(th.sub, th.text, rt), "s", "c")
+    focus_ring(c, ui, th, "tasbih", x, y, w, h, 11)
 
 
 def _tile(c, ui, th, id, x, y, w, h, ic, title, sub, click, progress: float | None = None) -> None:
@@ -351,12 +399,12 @@ def _compact_dynamic(c, m) -> None:
     _ring(c, th, 43, 67, 22, 4.5, m.progress, th.track)
     icon(c, m.next.key, 43, 67, 19, th.accent, 1.5)
     _digits(c, _countdown(m), 132, 71, 24, th.text)
-    c.text("متبقي", 132, 88, 11, th.sub, "r", "c")
+    c.text({"iftar": "متبقي على الإفطار", "suhoor": "حتى آخر السحور"}.get(m.meal, "متبقي"), 132, 88, 11, th.sub, "r", "c")
 
 
 # --------------------------------------------------------------------------- settings
-TABS = ("المواقيت", "التنبيهات", "صوت الأذان", "المظهر والتشغيل")
-SOUND_TAB = 2
+TABS = ("المواقيت", "التنبيهات", "صوت الأذان", "إضافات", "المظهر")
+SOUND_TAB, EXTRAS_TAB = 2, 3
 
 
 def draw_settings(c, ui, m) -> None:
@@ -366,7 +414,7 @@ def draw_settings(c, ui, m) -> None:
     glass(c, th, W, SETTINGS_H, max(0.90, m.glass))
     window_header(c, ui, th, W, "الإعدادات", m.act.close)
     segmented(c, ui, th, "tabs", 20, 58, W - 40, 38, TABS, m.tab, m.act.set_tab)
-    (_settings_location, _settings_alerts, _settings_sound, _settings_look)[m.tab](c, ui, m)
+    (_settings_location, _settings_alerts, _settings_sound, _settings_extras, _settings_look)[m.tab](c, ui, m)
 
 
 def _settings_location(c, ui, m) -> None:
@@ -519,6 +567,54 @@ def _settings_sound(c, ui, m) -> None:
         pill_button(c, ui, th, "stop_sound", x, y, w, 38, "إيقاف الصوت", m.act.stop_sound, primary=True, ic="stop", size=12.5)
     else:
         pill_button(c, ui, th, "test_sound", x, y, w, 38, "اسمع التنبيه كاملًا كأنه وقت الصلاة", m.act.test_prayer, ic="play", size=12.5)
+
+
+def _settings_extras(c, ui, m) -> None:
+    th, s, W = m.theme, m.settings, SETTINGS_W
+    x, w = 20, W - 40
+
+    def rows(y, items) -> None:
+        for i, (key, title, sub) in enumerate(items):
+            switch_row(c, ui, th, key, x, y + i * 54, w, 54, title, sub, bool(s[key]), lambda key=key: m.act.toggle(key))
+            if i:
+                c.rrect(x + 16, y + i * 54, w - 32, 1, 0.1, fill=th.line)
+
+    y = 128
+    section(c, th, "بعد الصلاة", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 108, 12, fill=th.card, stroke=th.line)
+    rows(y + 4, (("after_prayer", "أذكار بعد الصلاة", "بطاقة هادئة تفتح لك الأذكار بالعدّاد"),))
+    c.rrect(x + 16, y + 58, w - 32, 1, 0.1, fill=th.line)
+    c.text("بعد الأذان بـ", x + w - 16, y + 87, 12.5, th.text, "s")
+    cur = int(s["after_prayer_min"])
+    segmented(c, ui, th, "after_min", x + 72, y + 66, 220, 34, tuple(map(str, AFTER_STEPS)),
+              AFTER_STEPS.index(cur) if cur in AFTER_STEPS else None,
+              lambda i: m.act.put("after_prayer_min", AFTER_STEPS[i]))
+    c.text("دقيقة", x + 60, y + 87, 12, th.sub)
+
+    y = 280
+    section(c, th, "رمضان والجمعة", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 168, 12, fill=th.card, stroke=th.line)
+    rows(y + 4, (("ramadan", "وضع رمضان", "عدّاد الإفطار والسحور، يعمل وحده في الشهر الكريم"),
+                 ("friday", "يوم الجمعة", "تذكير بسورة الكهف وصلوات أكثر على النبي ﷺ")))
+    c.rrect(x + 16, y + 112, w - 32, 1, 0.1, fill=th.line)
+    c.text("ضبط التاريخ الهجري", x + w - 16, y + 137, 12.5, th.text, "s")
+    c.text(f"اليوم {m.hijri}", x + w - 16, y + 155, 11, th.sub)
+    off = int(s["hijri_shift"])
+    step = lambda d: m.act.put("hijri_shift", max(-2, min(2, off + d)))
+    c.rrect(x + 16, y + 123, 134, 34, 8, fill=th.track)
+    icon_button(c, ui, th, "hijri-", "minus", x + 33, y + 140, 28, lambda: step(-1), glyph=16)
+    icon_button(c, ui, th, "hijri+", "plus", x + 133, y + 140, 28, lambda: step(1), glyph=16)
+    c.text(f"{off:+d}" if off else "0", x + 83, y + 145, 14, th.accent if off else th.text, "b", "c", rtl=False)
+
+    y = 492
+    section(c, th, "على جهازك", W - 24, y)
+    y += 12
+    c.rrect(x, y, w, 116, 12, fill=th.card, stroke=th.line)
+    rows(y + 4, (("quiet_fullscreen", "بدون صوت أثناء ملء الشاشة", "لو فيلم أو عرض مالي الشاشة، تظهر البطاقة بدون صوت"),
+                 ("tasbih_on", "السبحة على الويدجت", "عدّاد سريع يبدأ من جديد كل فجر")))
+    c.text("لإضافة أدعيتك الخاصة: افتح «الأدعية المختارة» ثم «أدعيتي»", W / 2, SETTINGS_H - 18, 11, th.dim, "r", "c")
 
 
 def _settings_look(c, ui, m) -> None:
@@ -694,29 +790,47 @@ def draw_duas(c, ui, m) -> None:
     glass(c, th, W, H, max(0.94, m.glass))
     window_header(c, ui, th, W, "الأدعية المختارة", m.act.close)
     x, w = 20, W - 40
-    tab = max(0, min(len(DUAS_CATEGORIES) - 1, int(m.tab)))
-    segmented(c, ui, th, "dua_tabs", x, 58, w, 38, tuple(cat[0] for cat in DUAS_CATEGORIES), tab, m.act.set_tab)
-    _, title, items = DUAS_CATEGORIES[tab]
+    own = len(DUAS_CATEGORIES)  # the last tab holds what the user wrote
+    tab = max(0, min(own, int(m.tab)))
+    segmented(c, ui, th, "dua_tabs", x, 58, w, 38, tuple(cat[0] for cat in DUAS_CATEGORIES) + ("أدعيتي",), tab, m.act.set_tab)
+    title, items = DUAS_CATEGORIES[tab][1:] if tab < own else ("أدعيتي الخاصة", [(body, "") for body in m.my_duas])
     c.text(title, x + w - 4, 124, 14, th.text, "b")
-    c.text("اضغط على الدعاء لنسخه", x + 4, 123.5, 11, th.sub, "r", "l")
+    if items:
+        c.text("اضغط على الدعاء لنسخه", x + 4, 123.5, 11, th.sub, "r", "l")
+    top, page = 140, H - 140 - 72
 
     cards = []
     for i, (body, source) in enumerate(items):
         lines = reading_lines(c, body, w - 48)
-        cards.append((f"dua:{tab}:{i}", 24 + LINE_H * len(lines) + 42, (body, source, lines)))
+        cards.append((f"dua:{tab}:{i}", 24 + LINE_H * len(lines) + 42, (i, body, source, lines)))
+
+    def small_button(rid, bx, by, bw, label, ic, click, strong) -> None:
+        if by >= top and by + 26 <= top + page:  # a half hidden button cannot be pressed
+            ui.region(rid, bx, by, bw, 26, click)
+        t = ui.hover(rid)
+        c.rrect(bx, by, bw, 26, 7, fill=th.accent if strong else mix(th.active, th.press, t))
+        tone = th.on_accent if strong else mix(th.sub, th.text, t)
+        icon(c, ic, bx + bw - 14, by + 13, 14, tone, 1.5)
+        c.text(label, bx + bw - 25, by + 17, 11, tone, "s")
 
     def draw_card(rid, data, y, h, region) -> None:
-        body, source, lines = data
+        i, body, source, lines = data
         region(lambda: m.act.copy_dua(rid, body))
         hover = ui.hover(rid)
         copied = ui.ease("copied:" + rid, 1.0 if m.copied_dua == rid else 0.0)
         _card(c, th, x, y, w, h, hover, copied)
-        for i, line in enumerate(lines):
-            c.text(line, x + w - 24, y + 24 + LINE_H * i + 19, TEXT_SIZE, th.text, "n")
+        for k, line in enumerate(lines):
+            c.text(line, x + w - 24, y + 24 + LINE_H * k + 19, TEXT_SIZE, th.text, "n")
         fy = y + h - 34
-        sw = c.measure(source, 11, "s") + 20
-        c.rrect(x + w - 20 - sw, fy, sw, 22, 11, fill=th.active)
-        c.text(source, x + w - 20 - sw / 2, fy + 15, 11, th.accent, "s", "c")
+        if source:
+            sw = c.measure(source, 11, "s") + 20
+            c.rrect(x + w - 20 - sw, fy, sw, 22, 11, fill=th.active)
+            c.text(source, x + w - 20 - sw / 2, fy + 15, 11, th.accent, "s", "c")
+        else:
+            armed = m.dua_armed == i
+            small_button(f"edit:{i}", x + w - 20 - 66, fy - 2, 66, "تعديل", "pencil", lambda: m.act.edit_dua(i), False)
+            small_button(f"delete:{i}", x + w - 20 - 66 - 8 - 74, fy - 2, 74, "تأكيد؟" if armed else "حذف", "trash",
+                         lambda: m.act.delete_dua(i), armed)
         if copied > 0.02:
             _done_mark(c, th, x + 32, fy + 11, 9, copied)
             c.text("تم النسخ", x + 48, fy + 15.3, 11.5, fade(th.ok, copied), "s", "l")
@@ -726,12 +840,27 @@ def draw_duas(c, ui, m) -> None:
             c.text("نسخ", x + 48, fy + 15.3, 11.5, tone, "s", "l")
         focus_ring(c, ui, th, rid, x, y, w, h, 14)
 
-    _scroll_list(c, ui, th, H, x, 140, w, H - 140 - 72, cards, draw_card)
-    pill_button(c, ui, th, "show_random_dua", x, H - 58, w, 40, "اعرض دعاءً على الشاشة الآن",
-                m.act.show_dua, primary=True, ic="book", size=13)
+    if cards:
+        _scroll_list(c, ui, th, H, x, top, w, page, cards, draw_card)
+    else:
+        ui.anchors.clear()
+        ui.scrolled(0, page)
+        cy = top + page / 2 - 30
+        c.circle(W / 2, cy, 34, fill=th.active, stroke=th.active_edge)
+        icon(c, "pencil", W / 2, cy, 32, th.accent, 1.5)
+        c.text("اكتب دعاءك أو ذكرك المفضّل", W / 2, cy + 66, 15, th.text, "b", "c")
+        c.text("يُحفظ على جهازك فقط، ويظهر لك وسط بطاقات الأذكار", W / 2, cy + 90, 12, th.sub, "r", "c")
+    if tab < own:
+        pill_button(c, ui, th, "show_random_dua", x, H - 58, w, 40, "اعرض دعاءً على الشاشة الآن",
+                    m.act.show_dua, primary=True, ic="book", size=13)
+    else:
+        pill_button(c, ui, th, "show_random_dua", x, H - 58, 150, 40, "اعرض واحدًا الآن", m.act.show_dua,
+                    enabled=bool(items), size=12)
+        pill_button(c, ui, th, "add_dua", x + 160, H - 58, w - 160, 40, "أضف دعاءً أو ذكرًا", m.act.add_dua,
+                    primary=True, ic="plus", size=13)
 
 
-# --------------------------------------------------------------------------- morning & evening adhkar
+# --------------------------------------------------------------------------- adhkar
 def times_phrase(n: int) -> str:
     if n <= 2:
         return ("مرة واحدة", "مرتان")[n - 1]
@@ -742,16 +871,16 @@ def draw_adhkar(c, ui, m) -> None:
     ui.begin()
     th, W, H = m.theme, ADHKAR_W, ADHKAR_H
     glass(c, th, W, H, max(0.94, m.glass))
-    window_header(c, ui, th, W, "أذكار الصباح والمساء", m.act.close)
+    window_header(c, ui, th, W, "الأذكار", m.act.close)
     x, w = 20, W - 40
-    evening = int(m.tab) == 1
-    segmented(c, ui, th, "adhkar_tabs", x, 58, w, 38, ("أذكار الصباح", "أذكار المساء"), int(evening),
+    tab = int(m.tab)
+    segmented(c, ui, th, "adhkar_tabs", x, 58, w, 38, ("أذكار الصباح", "أذكار المساء", "بعد الصلاة"), tab,
               m.act.set_tab, size=12.5)
-    items = EVENING_ADHKAR if evening else MORNING_ADHKAR
-    counts = m.adhkar_counts_evening if evening else m.adhkar_counts_morning
+    items, counts = ((MORNING_ADHKAR, m.adhkar_counts_morning), (EVENING_ADHKAR, m.adhkar_counts_evening),
+                     (AFTER_ADHKAR, m.after_counts))[tab]
     done = finished_count(items, counts)
-    prefix = f"adhkar:{int(evening)}:"
-    _adhkar_header(c, ui, m, x, 108, w, items, counts, done, evening, prefix)
+    prefix = f"adhkar:{tab}:"
+    _adhkar_header(c, ui, m, x, 108, w, items, counts, done, tab, prefix)
 
     cards = []
     for i, (title, body, target) in enumerate(items):
@@ -760,7 +889,7 @@ def draw_adhkar(c, ui, m) -> None:
 
     def draw_card(rid, data, y, h, region) -> None:
         i, title, target, lines = data
-        region(lambda: m.act.tap_adhkar(evening, i))
+        region(lambda: m.act.tap_adhkar(tab, i))
         cur = counts.get(i, 0)
         hover = ui.hover(rid)
         full = ui.ease("done:" + rid, 1.0 if cur >= target else 0.0)
@@ -794,7 +923,7 @@ def draw_adhkar(c, ui, m) -> None:
     started = any(counts.values())
     armed = started and getattr(m, "reset_armed", False)
     pill_button(c, ui, th, "adhkar_reset", x, by, 150, 38, "اضغط مرة أخرى للتأكيد" if armed else "ابدأ من جديد",
-                lambda: m.act.reset_adhkar(evening), enabled=started, size=11.5 if armed else 12)
+                lambda: m.act.reset_adhkar(tab), enabled=started, size=11.5 if armed else 12)
     if done < len(items):
         c.rrect(x + 160, by, 42, 38, 7, fill=th.card_hi, stroke=th.line)
         icon_button(c, ui, th, "adhkar_prev", "up", x + 181, by + 19, 34, lambda: m.act.step_adhkar_page(-1))
@@ -804,14 +933,14 @@ def draw_adhkar(c, ui, m) -> None:
         pill_button(c, ui, th, "adhkar_done", x + 160, by, w - 160, 38, "إغلاق", m.act.close, size=12.5)
 
 
-def _adhkar_header(c, ui, m, x, y, w, items, counts, done, evening, prefix) -> None:
-    """Twelve segments, one per dhikr; they become a warm banner once all are finished."""
+def _adhkar_header(c, ui, m, x, y, w, items, counts, done, tab, prefix) -> None:
+    """One segment per dhikr; they become a warm banner once all are finished."""
     th, n, h = m.theme, len(items), 60
-    full = ui.ease(f"all:{int(evening)}", 1.0 if done == n else 0.0)
+    full = ui.ease(f"all:{tab}", 1.0 if done == n else 0.0)
     if full < 1:
         k = 1 - full
         c.text(f"أتممت {done} من {n}", x + w - 4, y + 19, 14, fade(th.text, k), "b")
-        c.text("يبقى تقدّمك محفوظًا حتى الفجر", x + 4, y + 18.5, 11, fade(th.sub, k), "r", "l")
+        c.text(f"أذكار صلاة {m.after_name}" if tab == 2 else "يبقى تقدّمك محفوظًا حتى الفجر", x + 4, y + 18.5, 11, fade(th.sub, k), "r", "l")
         gap = 5.0
         cell = (w - gap * (n - 1)) / n
         for i, (_, _, target) in enumerate(items):
@@ -825,9 +954,9 @@ def _adhkar_header(c, ui, m, x, y, w, items, counts, done, evening, prefix) -> N
         c.rrect(x, y, w, h, 14, fill=fade(th.ok, 0.16 * full), stroke=fade(th.ok, 0.55 * full))
         _done_mark(c, th, x + w - 34, y + h / 2, 17, full)
         c.text("تقبّل الله منك!", x + w - 64, y + 27, 16, fade(th.text, full), "b")
-        c.text("أتممت أذكار المساء كاملة" if evening else "أتممت أذكار الصباح كاملة",
+        c.text(("أتممت أذكار الصباح كاملة", "أتممت أذكار المساء كاملة", f"أتممت أذكار صلاة {m.after_name}")[tab],
                x + w - 64, y + 46, 11.5, fade(th.sub, full))
-        icon(c, "crescent" if evening else "Sunrise", x + 34, y + h / 2, 26, fade(th.accent, full), 1.5)
+        icon(c, ("Sunrise", "crescent", "beads")[tab], x + 34, y + h / 2, 26, fade(th.accent, full), 1.5)
 
 
 # --------------------------------------------------------------------------- toasts

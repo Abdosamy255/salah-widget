@@ -138,7 +138,7 @@ class TestAppHelpers(unittest.TestCase):
         windows = os.path.join(os.path.dirname(HERE), "windows")
         if not os.path.isdir(windows):
             self.skipTest("only in the repository")
-        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
+        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "test_habits.py", "salah_ui/extras.py", "salah_ui/habits.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
             with open(os.path.join(HERE, name), "rb") as a, open(os.path.join(windows, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), f"copy {name} to the other version too")
 
@@ -193,7 +193,7 @@ class TestInterface(unittest.TestCase):
         for tab_idx in range(len(DUAS_CATEGORIES)):
             model = SimpleNamespace(
                 theme=get_theme("royal"), glass=0.9, tab=tab_idx,
-                copied_dua="", act=act,
+                copied_dua="", my_duas=[], dua_armed=-1, act=act,
             )
             draw_duas(canvas, ui, model)
             self.assertGreater(sum(1 for b in canvas.pixels()[3::4] if b > 128), 1000)
@@ -223,7 +223,7 @@ class TestInterface(unittest.TestCase):
                 model = SimpleNamespace(
                     theme=get_theme("royal"), glass=0.9, tab=tab_idx,
                     adhkar_page=pg, adhkar_counts_morning={0: 1},
-                    adhkar_counts_evening={1: 1}, act=act,
+                    adhkar_counts_evening={1: 1}, after_counts={}, act=act,
                 )
                 draw_adhkar(canvas, ui, model)
                 self.assertGreater(sum(1 for b in canvas.pixels()[3::4] if b > 128), 1000)
@@ -239,9 +239,11 @@ class TestAdhkarAndDuas(unittest.TestCase):
 
         noop = lambda *a, **kw: None
         act = SimpleNamespace(**{n: noop for n in (
-            "close", "set_tab", "copy_dua", "show_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar")})
+            "close", "set_tab", "copy_dua", "show_dua", "tap_adhkar", "step_adhkar_page", "reset_adhkar",
+            "add_dua", "edit_dua", "delete_dua")})
         model = SimpleNamespace(theme=get_theme("sand"), glass=0.8, tab=0, copied_dua="", act=act,
-                                adhkar_counts_morning={}, adhkar_counts_evening={}, reset_armed=False)
+                                adhkar_counts_morning={}, adhkar_counts_evening={}, reset_armed=False, after_counts={},
+                                after_name="الظهر", my_duas=["دعاء كتبته بنفسي " * 12] * 5, dua_armed=-1)
         model.__dict__.update(extra)
         return model
 
@@ -255,12 +257,12 @@ class TestAdhkarAndDuas(unittest.TestCase):
 
     def test_every_text_keeps_its_words_and_fits_its_card(self) -> None:
         from salah_ui import views
-        from salah_ui.core import ALL_DUAS, EVENING_ADHKAR, MORNING_ADHKAR
+        from salah_ui.core import ALL_DUAS, AFTER_ADHKAR, EVENING_ADHKAR, MORNING_ADHKAR
         from salah_ui.gfx import Canvas
 
         canvas = Canvas(1, 1)
         width = views.DUAS_W - 40 - 48
-        for body in [b for _, b in ALL_DUAS] + [b for _, b, _ in MORNING_ADHKAR + EVENING_ADHKAR]:
+        for body in [b for _, b in ALL_DUAS] + [b for _, b, _ in MORNING_ADHKAR + EVENING_ADHKAR + AFTER_ADHKAR]:
             lines = views.reading_lines(canvas, body, width)
             self.assertEqual(" ".join(lines), body)
             self.assertTrue(all(canvas.measure(line, views.TEXT_SIZE, "n") <= width for line in lines))
@@ -272,7 +274,7 @@ class TestAdhkarAndDuas(unittest.TestCase):
         from salah_ui.ui import UI
 
         canvas = Canvas(views.DUAS_W, views.DUAS_H)
-        for draw, tabs in ((views.draw_duas, len(DUAS_CATEGORIES)), (views.draw_adhkar, 2)):
+        for draw, tabs in ((views.draw_duas, len(DUAS_CATEGORIES) + 1), (views.draw_adhkar, 3)):
             for tab in range(tabs):
                 ui, model = UI(), self._model(tab=tab)
                 draw(canvas, ui, model)
@@ -320,12 +322,14 @@ class TestAdhkarAndDuas(unittest.TestCase):
         from salah_ui.core import EVENING_ADHKAR
 
         app = SimpleNamespace(adhkar_counts_morning={}, adhkar_counts_evening={}, adhkar_win=None, _tap_pause=0.0,
-                              disarm_reset=mock.Mock(), _adhkar_changed=mock.Mock(), _next_timer=mock.Mock())
+                              disarm_reset=mock.Mock(), _adhkar_changed=mock.Mock(), start_timer=mock.Mock(),
+                              after_counts={})
+        app.adhkar_list = lambda tab: App.adhkar_list(app, tab)
         app.adhkar_done = lambda evening: App.adhkar_done(app, evening)
         for _ in range(5):  # the card needs three taps, the rest must not count
             App.tap_adhkar(app, True, 4)
         self.assertEqual(app.adhkar_counts_evening, {4: 3})
-        app._next_timer.start.assert_called_once()
+        app.start_timer.assert_called_once_with("next", 550)
         App.tap_adhkar(app, True, 5)  # too soon after the finished card
         self.assertNotIn(5, app.adhkar_counts_evening)
         app.adhkar_counts_evening = {i: t for i, (_, _, t) in enumerate(EVENING_ADHKAR)}
@@ -341,7 +345,7 @@ class TestAlerts(unittest.TestCase):
         lat, lng = CITIES["المنيا"]
         today = calculate_prayer_times(date(2026, 12, 30), lat, lng, tz_offset_hours=2.0)
         fired: list[tuple[datetime, str]] = []
-        app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True})
+        app = SimpleNamespace(today=today, notified=set(), settings={"alert_adhan": True, "alert_pre_10m": True}, ramadan_day=0)
         app.prayer_toast = lambda title, body, key, kind: fired.append((app.now, key))
         app.now = datetime(2026, 12, 30)
         while app.now.day == 30:  # a whole day at the slowest tick the app uses
@@ -543,6 +547,64 @@ class TestWholeApp(unittest.TestCase):
             self.assertIsNone(getattr(a, name))
         self.assertTrue(self.saved()["theme"])
 
+    def test_own_duas_counter_and_after_prayer(self) -> None:
+        from salah_ui import views
+
+        a = self.app
+        a.settings.update(my_duas=[], tasbih_on=True, compact=False)
+        a.add_dua()
+        a.input_win.edit.setPlainText("اللهم بارك لنا في وقتنا")
+        a.input_win.save()
+        self.assertEqual(a.settings["my_duas"], ["اللهم بارك لنا في وقتنا"])
+        self.assertIsNone(a.input_win)
+        self.assertEqual(a.duas_win.tab, 5)
+        a.edit_dua(0)
+        self.assertEqual(a.input_win.edit.toPlainText(), "اللهم بارك لنا في وقتنا")
+        a.input_win.close()  # nothing changes
+        self.assertEqual(len(a.settings["my_duas"]), 1)
+        a.duas_win.ui.get("delete:0").click()
+        a.disarm_dua()  # three seconds passed
+        a.duas_win.ui.get("delete:0").click()
+        a.duas_win.ui.get("delete:0").click()
+        self.assertEqual(a.settings["my_duas"], [])
+        a.duas_win.destroy_window()
+
+        a.widget.refresh()
+        a.tasbih = 0
+        for _ in range(3):
+            a.widget.ui.get("tasbih").click()
+        a.widget.refresh()
+        self.assertEqual(a.settings["tasbih"]["count"], 3)
+        a.toggle("tasbih_on")
+        self.wait(0.6)
+        self.assertAlmostEqual(a.widget.height(), views.WIDGET_H * a.widget.fit, delta=1)
+        self.assertIsNone(a.widget.ui.get("tasbih"))
+        a.toggle("tasbih_on")
+        self.wait(0.6)
+        self.assertIsNotNone(a.widget.ui.get("tasbih"))
+
+        a.open_after_prayer()
+        self.assertEqual(a.adhkar_win.tab, 2)
+        a.adhkar_win.destroy_window()
+        before = a.date_line
+        a.put("hijri_shift", 1)
+        self.assertNotEqual(a.date_line, before)
+        a.put("hijri_shift", 0)
+        a.open_extras()
+        self.assertEqual(a.settings_win.tab, views.EXTRAS_TAB)
+        a.settings_win.destroy_window()
+
+    def test_full_screen_means_no_sound(self) -> None:
+        from unittest import mock
+
+        a = self.app
+        with mock.patch.object(a.player, "play") as play, mock.patch("salah_ui.app.play_gentle_chime") as chime:
+            for busy in (True, False):
+                with mock.patch("salah_ui.app.screen_is_busy", return_value=busy):
+                    a.prayer_toast("t", "b", "Asr", "adhan")
+                self.assertEqual(bool(play.called or chime.called), not busy)
+        a.toast and a.toast.close()
+
     def test_widget_grows_and_shrinks(self) -> None:
         from salah_ui import views
         from salah_ui.qt import QtCore, QtGui
@@ -571,7 +633,7 @@ class TestWholeApp(unittest.TestCase):
             self.assertEqual(a.settings["widget_size"], size)
         a.toggle_compact()
         self.wait(0.4)
-        self.assertAlmostEqual(a.widget.height(), views.WIDGET_H * a.widget.fit, delta=1)
+        self.assertAlmostEqual(a.widget.height(), views.widget_height(a.settings) * a.widget.fit, delta=1)
         a.quit()
         self.assertEqual(self.saved()["widget_size"], 1.2)
 
