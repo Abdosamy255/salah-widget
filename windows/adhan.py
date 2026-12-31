@@ -1,7 +1,8 @@
 """Adhan voices: the list, and fetching one when the user picks it. Both versions share this file.
 
-The recordings are not part of this project. They stay with AlAdhan.com, which offers them for
-download (https://aladhan.com/download-adhans); a copy goes from there to the user's own computer.
+The recordings are not part of this project. They stay with the two sites that offer them for
+download, AlAdhan.com (https://aladhan.com/download-adhans) and Islamweb
+(https://audio.islamweb.net/audio/adhan); a copy goes from there to the user's own computer.
 Any audio file the user has works as well.
 """
 
@@ -13,7 +14,16 @@ import sys
 import threading
 
 SOURCE = "https://cdn.aladhan.com/audio/adhans/"
-VOICES: dict[str, tuple[str, str]] = {  # id -> (name, file at SOURCE)
+ISLAMWEB = "https://audio.islamweb.net/audio/download/"
+VOICES: dict[str, tuple[str, str]] = {  # id -> (name, file at SOURCE, or a number at ISLAMWEB)
+    "refaat": ("محمد رفعت", "122665"),
+    "abdulbasit": ("عبد الباسط عبد الصمد", "88633"),
+    "minshawi": ("محمد صديق المنشاوي", "88639"),
+    "husary": ("محمود خليل الحصري", "122667"),
+    "mustafa": ("مصطفى إسماعيل", "176760"),
+    "banna": ("محمد علي البنا", "122666"),
+    "shaisha": ("أبو العينين شعيشع", "122662"),
+    "noaina": ("أحمد نعينع", "122663"),
     "alafasy": ("مشاري العفاسي", "a7.mp3"),
     "alafasy2": ("مشاري العفاسي (2)", "a4.mp3"),
     "alafasy3": ("مشاري العفاسي (3)", "a9.mp3"),
@@ -21,9 +31,14 @@ VOICES: dict[str, tuple[str, str]] = {  # id -> (name, file at SOURCE)
     "nafees": ("أحمد النفيس", "a1.mp3"),
     "ozcan": ("مصطفى أوزجان", "a2.mp3"),
 }
+EGYPT = tuple(voice for voice, (_, file) in VOICES.items() if file.isdigit())
 OWN = "file"  # the voice id that stands for the user's own file
 MIN_BYTES, MAX_BYTES = 100_000, 25_000_000
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash on Windows
+
+
+def address(voice: str) -> str:
+    return (ISLAMWEB if voice in EGYPT else SOURCE) + VOICES[voice][1]
 
 
 def is_mp3(start: bytes) -> bool:
@@ -34,7 +49,7 @@ def fetch(voice: str, path: str, progress=lambda percent: None) -> None:
     """Save a recording to ``path``. Nothing is left there unless it arrived complete."""
     import urllib.request  # costs several MB, so only the helper process loads it
 
-    request = urllib.request.Request(SOURCE + VOICES[voice][1], headers={"User-Agent": "SalahWidget"})
+    request = urllib.request.Request(address(voice), headers={"User-Agent": "SalahWidget"})
     part, done, shown = path + ".part", 0, -1
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:

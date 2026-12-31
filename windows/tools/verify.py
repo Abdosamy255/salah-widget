@@ -71,7 +71,7 @@ def render_previews() -> None:
             occasion=V.occasion_phrase(occ[0].days_remaining, occ[0].name), occasions=occ, settings=settings,
             adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False, update="",
             adhkar_counts_morning={}, adhkar_counts_evening={}, after_counts={0: 3, 4: 12}, after_name="الظهر",
-            my_duas=["اللهم بارك لي في وقتي وعلّمني ما ينفعني", "يا رب"], dua_armed=1, hijri="21 رجب 1448 هـ",
+            my_duas=["اللهم بارك لي في وقتي وعلّمني ما ينفعني", "يا رب"], dua_armed=1, hijri="21 رجب 1448 هـ", voice_group=0,
             meal="", tasbih_on=True, tasbih=47, tasbih_armed=False,
             tab=0, act=Act(), playing=False, library=__import__("adhan").Library([], "", None), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)

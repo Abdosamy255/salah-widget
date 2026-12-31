@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 import time
 
+from adhan import EGYPT, VOICES
 from prayer_times import OBLIGATORY_PRAYERS, PRAYER_LABELS_AR, format_time_12h_ar
 
 from . import views
@@ -36,6 +37,8 @@ class Habits:
         self.dua_armed = -1               # the own dua whose delete button was pressed once
         self.copied_dua = ""
         self.tasbih, self.tasbih_armed = 0, False
+        chosen = self.settings["adhan_voice"]  # the settings open on the muezzins he belongs to
+        self.voice_group = int(chosen in VOICES and chosen not in EGYPT)
         self.ramadan_day, self.meal = 0, ""
         self._adhkar_day = ""
         self._tap_pause = 0.0             # taps are ignored until then, while the list moves on
@@ -341,6 +344,10 @@ class Habits:
             else:
                 self.remake_widget()
 
+    def show_voices(self, group: int) -> None:
+        self.voice_group = group
+        self.settings_win.refresh()
+
     def open_extras(self) -> None:
         self.open_settings()
         self.settings_win.tab = views.EXTRAS_TAB
@@ -350,10 +357,10 @@ class Habits:
         """What the windows need to draw all this."""
         return dict(
             copied_dua=self.copied_dua, reset_armed=self.reset_armed, my_duas=self.settings["my_duas"],
-            dua_armed=self.dua_armed, after_counts=self.after_counts, after_name=PRAYER_LABELS_AR[self.after_key],
+            dua_armed=self.dua_armed, voice_group=self.voice_group, after_counts=self.after_counts, after_name=PRAYER_LABELS_AR[self.after_key],
             adhkar_counts_morning=self.adhkar_counts_morning, adhkar_counts_evening=self.adhkar_counts_evening,
             hijri=self.date_line.split("·")[-1].strip())
 
 
 HABIT_ACTIONS = ("show_dhikr", "show_dua", "copy_dua", "add_dua", "edit_dua", "delete_dua", "tap_adhkar",
-                 "step_adhkar_page", "reset_adhkar")
+                 "step_adhkar_page", "reset_adhkar", "show_voices")

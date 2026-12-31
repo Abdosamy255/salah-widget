@@ -68,6 +68,11 @@ class TestAdhan(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual((library.arrived, library.failed, library.have(voice)), (arrived, failed, bool(arrived)))
 
+    def test_every_voice_has_an_address(self) -> None:
+        self.assertEqual((len(adhan.EGYPT), len(adhan.VOICES)), (8, 14))
+        self.assertEqual(adhan.address("refaat"), "https://audio.islamweb.net/audio/download/122665")
+        self.assertEqual(adhan.address("alafasy"), "https://cdn.aladhan.com/audio/adhans/a7.mp3")
+
     def test_what_is_played(self) -> None:
         library = adhan.Library([], self.folder, lambda: None)
         s = dict(DEFAULT_SETTINGS)

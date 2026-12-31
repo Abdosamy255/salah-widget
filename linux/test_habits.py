@@ -310,6 +310,14 @@ class TestDrawing(unittest.TestCase):
             act.toggle.assert_called_with(key)
         ui.get("hijri+").click()
         act.put.assert_called_with("hijri_shift", 1)
+        library = SimpleNamespace(busy="", failed="", percent=0, have=lambda voice: False)
+        for group, shown, hidden in ((0, "refaat", "alafasy"), (1, "alafasy", "refaat")):
+            views.draw_settings(canvas, ui, SimpleNamespace(
+                tab=views.SOUND_TAB, library=library, playing=False, **{**base, "voice_group": group}))
+            self.assertIsNone(ui.get("voice:" + hidden))
+            for voice in (shown, "", "file"):
+                ui.get("voice:" + voice).click()
+                act.choose_voice.assert_called_with(voice)
         canvas.close()
 
 

@@ -1063,8 +1063,8 @@ class App(Habits, QtCore.QObject):
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
                 self.show_toast("notice", f"تم التحديث إلى {VERSION}",
-                                "جديد: السبحة، وأدعيتك الخاصة، وأذكار بعد الصلاة، ووضع رمضان. اضغط هنا لتشوفها",
-                                "check", 20.0, self.open_extras)
+                                "جديد: الأذان بأصوات مشايخ مصر. اضغط هنا لتختار",
+                                "bell", 20.0, self.open_sound_settings)
             save_settings(self.settings)
 
     # ---- what habits.py needs from this system

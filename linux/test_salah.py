@@ -706,6 +706,7 @@ class TestWholeApp(unittest.TestCase):
         a = self.app
         a.settings["alert_sound"] = True
         a.open_sound_settings()
+        self.press(a.settings_win, "voices:1")       # the muezzins from other countries
         self.press(a.settings_win, "voice:nafees")   # not here yet and the helper fails, as if offline
         self.wait(0.4)
         self.assertEqual((a.library.failed, a.library.busy, self.played), ("nafees", "", []))

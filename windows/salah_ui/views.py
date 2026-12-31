@@ -15,7 +15,7 @@ from prayer_times import (
     CITIES, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
 )
 
-from adhan import OWN, VOICES
+from adhan import EGYPT, OWN, VOICES
 from updates import OFFER, VERSION
 
 from .core import AFTER_ADHKAR, DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, STARTUP_LABEL, finished_count
@@ -526,43 +526,48 @@ def _settings_sound(c, ui, m) -> None:
                "مقفول في البداية حتى لا يوقظ النائمين", bool(s["adhan_fajr"]), lambda: m.act.toggle("adhan_fajr"))
 
     y = 284
-    section(c, th, "المؤذن", W - 24, y)
-    c.text("اضغط على الاسم لتسمعه وتختاره", x + 4, y, 11, th.dim, "r", "l")
-    y += 12
-    gap, ch = 8, 46
-    cw = (w - gap) / 2
+    section(c, th, "المؤذن", W - 24, y + 1)
     chosen = str(s["adhan_voice"])
+    group = m.voice_group
+    segmented(c, ui, th, "voices", x, y - 17, 250, 28, ("مشايخ مصر", "مؤذنون آخرون"), group, m.act.show_voices, size=11.5)
+    y += 20
+    gap, ch = 6, 38
+    cw = (w - gap) / 2
     own = os.path.basename(str(s["adhan_file"]))
-    choices = [("", "بدون أذان", "النداء الصوتي أو النغمة فقط")]
+    choices = [("", "بدون أذان", "النداء الصوتي أو النغمة فقط"),
+               (OWN, "ملف من جهازك", own if chosen == OWN and own else "أي أذان تحبه بصيغة MP3")]
     for voice, (name, _) in VOICES.items():
+        if (voice in EGYPT) == bool(group):
+            continue
         if m.library.busy == voice:
-            note = f"يتم التنزيل… {m.library.percent}%"
+            note = f"يتم التنزيل… {m.library.percent}%" if m.library.percent else "يتم التنزيل…"
         elif m.library.failed == voice:
             note = "تعذّر التنزيل، تأكد من الإنترنت واضغط مرة أخرى"
+        elif m.library.have(voice):
+            note = "جاهز على جهازك"
         else:
-            note = "جاهز على جهازك" if m.library.have(voice) else "يُنزَّل مرة واحدة من AlAdhan.com"
+            note = "يُنزَّل مرة واحدة من " + ("إسلام ويب" if voice in EGYPT else "AlAdhan.com")
         choices.append((voice, name, note))
-    choices.append((OWN, "ملف من جهازك", own if chosen == OWN and own else "أي أذان تحبه بصيغة MP3"))
     for i, (voice, name, note) in enumerate(choices):
         cx, cy = x + w - (i % 2 + 1) * cw - (i % 2) * gap, y + (i // 2) * (ch + gap)
         rid, on = "voice:" + voice, voice == chosen
         ui.region(rid, cx, cy, cw, ch, lambda voice=voice: m.act.choose_voice(voice))
-        c.rrect(cx, cy, cw, ch, 10, fill=mix(th.active if on else th.card, th.press, ui.hover(rid)),
+        c.rrect(cx, cy, cw, ch, 9, fill=mix(th.active if on else th.card, th.press, ui.hover(rid)),
                 stroke=th.accent if on else th.line, sw=1.6 if on else 1.0)
         c.circle(cx + cw - 19, cy + ch / 2, 6.5, stroke=th.accent if on else th.dim, sw=1.4)
         if on:
             c.circle(cx + cw - 19, cy + ch / 2, 3.4, fill=th.accent)
-        c.text(name, cx + cw - 34, cy + 20, fit(c, name, 12.5, "s", cw - 44), th.text, "s")
-        c.text(note, cx + cw - 34, cy + 36, fit(c, note, 10.5, "r", cw - 44, 8.0), th.sub)
-        focus_ring(c, ui, th, rid, cx, cy, cw, ch, 10)
+        c.text(name, cx + cw - 34, cy + 16.5, fit(c, name, 12.5, "s", cw - 44), th.text, "s")
+        c.text(note, cx + cw - 34, cy + 31, fit(c, note, 10, "r", cw - 44, 8.0), th.sub)
+        focus_ring(c, ui, th, rid, cx, cy, cw, ch, 9)
 
-    y = 522
-    c.rrect(x, y, w, 58, 12, fill=th.card, stroke=th.line)
-    c.text("مستوى الصوت", x + w - 16, y + 33.5, 12.5, th.text, "s")
-    slider(c, ui, th, "adhan_volume", x + 62, y + 29, 230, float(s["adhan_volume"]), 0.1, 1.0,
+    y = 534
+    c.rrect(x, y, w, 50, 12, fill=th.card, stroke=th.line)
+    c.text("مستوى الصوت", x + w - 16, y + 29.5, 12.5, th.text, "s")
+    slider(c, ui, th, "adhan_volume", x + 62, y + 25, 230, float(s["adhan_volume"]), 0.1, 1.0,
            lambda v: m.act.put("adhan_volume", round(v, 2)))
-    c.text(f"{round(float(s['adhan_volume']) * 100)}%", x + 16, y + 33.5, 12, th.sub, "s", "l", rtl=False)
-    y = 594
+    c.text(f"{round(float(s['adhan_volume']) * 100)}%", x + 16, y + 29.5, 12, th.sub, "s", "l", rtl=False)
+    y = 598
     if m.playing:
         pill_button(c, ui, th, "stop_sound", x, y, w, 38, "إيقاف الصوت", m.act.stop_sound, primary=True, ic="stop", size=12.5)
     else:

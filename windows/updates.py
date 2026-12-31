@@ -1,6 +1,6 @@
 """Finding, downloading and checking a newer release. No window code; both versions share this file.
 
-A new release needs nothing special: publish it on GitHub with a higher version tag (v1.4) and the
+A new release needs nothing special: publish it on GitHub with a higher version tag (v1.5) and the
 same file names, and every running copy offers it. GitHub gives the SHA-256 of each file, and a
 download that does not match it is thrown away.
 """
@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 
-VERSION = "1.4"
+VERSION = "1.5"
 SITE_URL = "https://salah-widget.vercel.app/"
 API_URL = "https://api.github.com/repos/Abdosamy255/salah-widget/releases/latest"
 DOWNLOADS = "https://github.com/Abdosamy255/salah-widget/releases/download/"
