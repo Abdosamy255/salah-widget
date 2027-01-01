@@ -1,11 +1,12 @@
 """What the app does around the prayer times, the same on Windows and Linux.
 
 ``Habits`` is a part of ``App``. The system-specific half provides show_toast, open_adhkar,
-open_settings, start_timer, stop_timer, save_soon, ask_text, is_busy and open_url.
+open_settings, open_track, start_timer, stop_timer, save_soon, ask_text, is_busy and open_url.
 """
 
 from __future__ import annotations
 
+from datetime import date
 import random
 import time
 
@@ -21,9 +22,14 @@ from .extras import (
     FRIDAY, FRIDAY_EXTRA, IFTAR_DUA, KAHF_URL, MAX_DUAS, SUHOOR_FIRST, SUHOOR_LAST, clean_dua, deal_reminders,
     last_prayer, load_counts, load_tasbih, meal, ramadan_day,
 )
+from .track import (
+    KHATMA_FIRST, KHATMA_LAST, PAGE_URL, PAGES, REMIND_BEFORE, at_page, flip, in_use, marked, new_khatma, read_number,
+    roll, time_ends,
+)
 
 PRAYER_CARDS = ("prayer", "adhan")  # nothing else may cover these
 MORNING, EVENING, AFTER = 0, 1, 2   # tabs of the adhkar window
+PRAYERS, KHATMA = 0, 1              # tabs of the tracking window
 
 
 class Habits:
@@ -40,6 +46,8 @@ class Habits:
         chosen = self.settings["adhan_voice"]  # the settings open on the muezzins he belongs to
         self.voice_group = int(chosen in VOICES and chosen not in EGYPT)
         self.ramadan_day, self.meal = 0, ""
+        self.khatma_days, self.khatma_page = 30, 0  # what the user is choosing for a new khatma
+        self.khatma_armed = False
         self._adhkar_day = ""
         self._tap_pause = 0.0             # taps are ignored until then, while the list moves on
         self._reminders: list[tuple[str, str, str]] = []
@@ -58,6 +66,8 @@ class Habits:
     def compute_habits(self) -> None:
         s = self.settings
         self.meal = meal(self.next.key, self.next.prayer_time, int(s["hijri_shift"])) if s["ramadan"] else ""
+        if s["track_on"] and in_use(s["prayed"], self.now.date()) and not self.is_marked(self.now.date(), "Isha"):
+            self.schedule = self.today  # stay on today until Isha is marked too
         self.after_key, tag = last_prayer(self.now, self.today)
         if tag != self._after_tag:
             self._after_tag = tag
@@ -114,11 +124,125 @@ class Habits:
                 self.show_toast("notice", "وقت السحور", f"باقي {round(left)} دقيقة على أذان الفجر "
                                 f"({format_time_12h_ar(today['Fajr'])})", "Isha", 20.0)
                 return
+        if self.remind_to_mark() or self.remind_to_read():
+            return
         if friday and s["friday"] and s["friday_seen"] != date and today["Sunrise"] <= now < today["Maghrib"]:
             s["friday_seen"] = date
             self.save_soon()
             self.show_toast("notice", "جمعة مباركة", "لا تنسَ سورة الكهف والصلاة على النبي ﷺ. اضغط هنا لقراءتها",
                             "book", 24.0, lambda: self.open_url(KAHF_URL))
+
+    # ---- the prayers that were prayed
+    def is_marked(self, day: date, key: str) -> bool:
+        return marked(self.settings["prayed"], day, key)
+
+    def is_due(self, day: date, key: str) -> bool:
+        """A prayer can be marked from its time on."""
+        today = self.now.date()
+        return day < today or (day == today and self.today[key] <= self.now)
+
+    def mark_prayer(self, day: date, key: str) -> None:
+        if self.is_due(day, key):
+            self.put("prayed", flip(self.settings["prayed"], day, key))
+
+    def remind_to_mark(self) -> bool:
+        """One card, half an hour before the time of an unmarked prayer ends."""
+        s, now, today = self.settings, self.now, self.today
+        day = now.date()
+        if not (s["track_remind"] and in_use(s["prayed"], day)):
+            return False
+        for key in OBLIGATORY_PRAYERS:
+            left = (time_ends(today, key) - now).total_seconds() / 60
+            event = f"{day.isoformat()}:{key}:unmarked"
+            if REMIND_BEFORE - 10 <= left <= REMIND_BEFORE and today[key] < now and event not in self.notified:
+                self.notified.add(event)
+                if not self.is_marked(day, key):
+                    def prayed(key=key) -> None:
+                        if not self.is_marked(day, key):
+                            self.mark_prayer(day, key)
+
+                    self.show_toast("notice", f"صلّيت {PRAYER_LABELS_AR[key]}؟",
+                                    f"باقي {round(left)} دقيقة على نهاية وقتها. لو صلّيتها اضغط هنا", key, 20.0, prayed)
+                    return True
+        return False
+
+    # ---- the khatma
+    def khatma_left(self) -> int:
+        """Pages that are left of today's portion; 0 without a khatma."""
+        k = self.settings["khatma"]
+        return max(0, k["target"] - k["page"]) if k else 0
+
+    def remind_to_read(self) -> bool:
+        s, now = self.settings, self.now
+        event = f"{now.date().isoformat()}:khatma"
+        after = (now - self.today["Isha"]).total_seconds() / 60
+        if not (s["khatma_remind"] and KHATMA_FIRST <= after <= KHATMA_LAST) or event in self.notified:
+            return False
+        self.notified.add(event)
+        if not self.khatma_left():
+            return False
+        self.show_toast("notice", "وردك من القرآن", f"باقي لك اليوم {views.pages_phrase(self.khatma_left())}. "
+                        "اضغط هنا لتفتح المصحف", "mushaf", 20.0, self.open_mushaf)
+        return True
+
+    def choose_khatma(self, days: int) -> None:
+        self.khatma_days = days
+        self.track_win.refresh()
+
+    def start_khatma(self) -> None:
+        self.put("khatma", new_khatma(self._adhkar_day, self.khatma_days, self.khatma_page))
+
+    def set_page(self, page: int) -> None:
+        before = self.settings["khatma"]
+        self.put("khatma", at_page(before, page))
+        if self.settings["khatma"]["page"] == PAGES > before["page"]:
+            self.show_toast("notice", "مبارك ختم القرآن", "تقبّل الله منك، ونفعك بما قرأت", "mushaf", 20.0, self.open_khatma)
+
+    def finish_portion(self) -> None:
+        if self.khatma_left():
+            self.set_page(self.settings["khatma"]["target"])
+        else:
+            self.open_khatma()
+
+    def undo_portion(self) -> None:
+        self.set_page(self.settings["khatma"]["from"])
+
+    def ask_page(self) -> None:
+        k = self.settings["khatma"]
+        self.ask_text("آخر صفحة قرأتها، من 0 إلى 604", str(k["page"] if k else self.khatma_page), self._page_written)
+
+    def _page_written(self, text: str) -> None:
+        page = read_number(text)
+        if page is None or not 0 <= page <= PAGES:
+            return
+        if self.settings["khatma"]:
+            self.set_page(page)
+        elif page < PAGES:
+            self.khatma_page = page
+            if self.track_win:
+                self.track_win.refresh()
+
+    def open_mushaf(self) -> None:
+        self.open_url(PAGE_URL.format(min(PAGES, self.settings["khatma"]["page"] + 1)))
+
+    def end_khatma(self) -> None:
+        """The first click asks, the second one within three seconds goes back to the choice of days."""
+        if not self.khatma_armed and self.settings["khatma"]["page"] < PAGES:
+            self.khatma_armed = True
+            self.start_timer("khatma", 3000)
+            return
+        self.stop_timer("khatma")
+        self.khatma_armed, self.khatma_page = False, 0
+        self.put("khatma", {})
+
+    def disarm_khatma(self) -> None:
+        self.stop_timer("khatma")
+        self.khatma_armed = False
+        if self.track_win:
+            self.track_win.refresh()
+
+    def open_khatma(self) -> None:
+        self.open_track(KHATMA)
 
     # ---- floating cards
     def show_dhikr(self, automatic: bool = False) -> None:
@@ -247,6 +371,9 @@ class Habits:
     def load_day(self) -> None:
         """A new day of adhkar began at Fajr, or the app just started."""
         self.tasbih = load_tasbih(self.settings["tasbih"], self._adhkar_day)
+        self.settings["khatma"] = roll(self.settings["khatma"], self._adhkar_day)
+        if self.track_win:
+            self.track_win.refresh()
 
     def _adhkar_changed(self) -> None:
         self.settings["adhkar_progress"] = dump_adhkar_progress(
@@ -338,7 +465,7 @@ class Habits:
             self._reminders.clear()  # deal a new deck with the new choice
         if key in ("hijri_shift", "ramadan"):
             self._day = None  # compute() works the date out again
-        if key == "tasbih_on" and self.widget and not self.settings["compact"]:
+        if key in ("tasbih_on", "khatma_on") and self.widget and not self.settings["compact"]:
             if self.visible and not self.widget._morph:
                 self.widget.morph()
             else:
@@ -353,14 +480,29 @@ class Habits:
         self.settings_win.tab = views.EXTRAS_TAB
         self.settings_win.refresh()
 
+    def widget_extras(self) -> dict[str, object]:
+        """What the widget needs to draw the parts that are the same on both systems."""
+        s = self.settings
+        return dict(
+            tasbih_on=bool(s["tasbih_on"]), tasbih=self.tasbih, tasbih_armed=self.tasbih_armed,
+            track_on=bool(s["track_on"]), is_marked=self.is_marked, khatma_on=bool(s["khatma_on"]), khatma=s["khatma"])
+
+    def widget_state(self) -> tuple:
+        """The widget is drawn again when this changes."""
+        s, day = self.settings, self.schedule["Fajr"].date()
+        return day, s["prayed"].get(day.isoformat()), self.tasbih, self.khatma_left(), bool(s["khatma"])
+
     def model_extras(self) -> dict[str, object]:
         """What the windows need to draw all this."""
         return dict(
             copied_dua=self.copied_dua, reset_armed=self.reset_armed, my_duas=self.settings["my_duas"],
             dua_armed=self.dua_armed, voice_group=self.voice_group, after_counts=self.after_counts, after_name=PRAYER_LABELS_AR[self.after_key],
             adhkar_counts_morning=self.adhkar_counts_morning, adhkar_counts_evening=self.adhkar_counts_evening,
+            now=self.now, is_due=self.is_due, khatma_days=self.khatma_days, khatma_page=self.khatma_page,
+            khatma_armed=self.khatma_armed, khatma_left=self.khatma_left(),
             hijri=self.date_line.split("·")[-1].strip())
 
 
 HABIT_ACTIONS = ("show_dhikr", "show_dua", "copy_dua", "add_dua", "edit_dua", "delete_dua", "tap_adhkar",
-                 "step_adhkar_page", "reset_adhkar", "show_voices")
+                 "step_adhkar_page", "reset_adhkar", "show_voices", "mark_prayer", "choose_khatma", "start_khatma", "set_page",
+                 "finish_portion", "undo_portion", "ask_page", "open_mushaf", "end_khatma")

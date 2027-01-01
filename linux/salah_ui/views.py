@@ -7,12 +7,12 @@ Coordinates are logical pixels; the layout is right-to-left.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import math
 import os
 
 from prayer_times import (
-    CITIES, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
+    CITIES, GREGORIAN_MONTHS_AR, OBLIGATORY_PRAYERS, PRAYER_LABELS_AR, PRAYER_ORDER, format_time_12h_ar,
 )
 
 from adhan import EGYPT, OWN, VOICES
@@ -22,13 +22,15 @@ from .core import AFTER_ADHKAR, DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR,
 from .extras import AFTER_STEPS, BEADS
 from .icons import ICONS, icon
 from .theme import THEMES, fade, mix
+from .track import KHATMA_DAYS, PAGES, daily_pages, juz_at, last_day, streak, surah_at, week_score
 
 WIDGET_W, WIDGET_H, COMPACT_H = 312, 514, 104
-TASBIH_H = 48                         # what the counter adds to the full widget
+TASBIH_H = KHATMA_H = 48              # what each of these two bars adds to the full widget
 SETTINGS_W, SETTINGS_H = 480, 660
 OCCASIONS_W, OCCASIONS_H = 440, 640
 DUAS_W, DUAS_H = 520, 710
 ADHKAR_W, ADHKAR_H = 520, 710
+TRACK_W, TRACK_H = 440, 660
 ADHKAR_PER_PAGE = 3                   # cards the "back" button of the adhkar list jumps over
 TOAST_W, TOAST_PAD = 372, 18          # TOAST_PAD leaves room for the soft shadow
 RADIUS = 8                            # matches the Windows 11 window corner
@@ -55,6 +57,12 @@ def days_phrase(n: int) -> str:
     return f"{n} يوم"
 
 
+def pages_phrase(n: int) -> str:
+    if n <= 2:
+        return ("لا صفحات", "صفحة واحدة", "صفحتان")[n]
+    return f"{n} صفحات" if 3 <= n % 100 <= 10 else f"{n} صفحة"
+
+
 def occasion_phrase(days: int, name: str) -> str:
     if days == 0:
         return f"اليوم {name}"
@@ -72,7 +80,7 @@ def ramadan_phrase(day: int, occasions) -> str:
 def widget_height(settings) -> float:
     if settings["compact"]:
         return COMPACT_H
-    return WIDGET_H + (TASBIH_H if settings["tasbih_on"] else 0)
+    return WIDGET_H + (TASBIH_H if settings["tasbih_on"] else 0) + (KHATMA_H if settings["khatma_on"] else 0)
 
 
 # --------------------------------------------------------------------------- shared parts
@@ -264,7 +272,7 @@ def _update_button(c, ui, th, m, x, cy, h) -> float:
 def _widget_full_base(c, ui, m) -> None:
     th = m.theme
     W = WIDGET_W
-    glass(c, th, W, WIDGET_H + (TASBIH_H if m.tasbih_on else 0), m.glass)
+    glass(c, th, W, WIDGET_H + (TASBIH_H if m.tasbih_on else 0) + (KHATMA_H if m.khatma_on else 0), m.glass)
     _widget_controls(c, ui, th, m, 32, 28, 30)
     room = min(150, W - 45 - _update_button(c, ui, th, m, 106, 26, 22))
 
@@ -299,7 +307,12 @@ def _widget_full_base(c, ui, m) -> None:
         icon(c, key, W - 38, ry + row / 2, 17, th.accent if is_next else (th.dim if past else th.sub), 1.45)
         weight = "b" if is_next else "s"
         c.text(PRAYER_LABELS_AR[key], W - 56, ry + row / 2 + 4.8, 13, fg, weight)
-        c.text(format_time_12h_ar(t), 30, ry + row / 2 + 4.8, 13, fg, weight, "l")
+        c.text(format_time_12h_ar(t), 56 if m.track_on else 30, ry + row / 2 + 4.8, 13, fg, weight, "l")
+        if m.track_on and key != "Sunrise" and t <= m.now:
+            day, rid = t.date(), "mark:" + key
+            ui.region(rid, 16, ry + 1, 112, row - 2, lambda day=day, key=key: m.act.mark_prayer(day, key))
+            _mark(c, ui, th, rid, 36, ry + row / 2, 8.5, m.is_marked(day, key))
+            focus_ring(c, ui, th, rid, 20, ry + 3, 106, row - 6, 7)
 
     # ---- adhkar and duas
     items = EVENING_ADHKAR if m.adhkar_evening else MORNING_ADHKAR
@@ -312,6 +325,9 @@ def _widget_full_base(c, ui, m) -> None:
 
     # ---- next occasion
     y = 464
+    if m.khatma_on:
+        _khatma_bar(c, ui, m, 16, y, W - 32, 40)
+        y += KHATMA_H
     ui.region("occasions", 16, y, W - 32, 34, m.act.open_occasions)
     t = ui.hover("occasions")
     c.rrect(16, y, W - 32, 34, 9, fill=mix(th.card, th.press, t), stroke=th.line)
@@ -319,7 +335,54 @@ def _widget_full_base(c, ui, m) -> None:
     c.text(m.occasion, W - 50, y + 21.3, fit(c, m.occasion, 11.5, "s", W - 100), th.text, "s")
     icon(c, "back", 32 - 2 * t, y + 17, 14, th.sub, 1.6)
     if m.tasbih_on:
-        _tasbih(c, ui, m, 16, 506, W - 32, 40)
+        _tasbih(c, ui, m, 16, y + 42, W - 32, 40)
+
+
+def _mark(c, ui, th, rid, cx, cy, r, on: bool) -> None:
+    """An empty circle that fills with a tick."""
+    t, h = ui.ease("on:" + rid, 1.0 if on else 0.0), ui.hover(rid)
+    c.circle(cx, cy, r, fill=fade(th.press, h), stroke=mix(mix(th.dim, th.accent, h), th.ok, t), sw=1.5)
+    if t > 0:
+        _done_mark(c, th, cx, cy, r, t)
+
+
+def _khatma_bar(c, ui, m, x, y, w, h) -> None:
+    """Today's pages: the bar opens the khatma, its button ticks the portion off."""
+    th, k = m.theme, m.khatma
+    ui.region("khatma", x, y, w, h, m.act.open_khatma)
+    t = ui.hover("khatma")
+    c.rrect(x, y, w, h, 11, fill=mix(th.card_hi, th.press, t), stroke=mix(th.line, th.accent, 0.55 * t))
+    cx, cy = x + w - 25, y + h / 2
+    left = max(0, k["target"] - k["page"]) if k else 0
+    finished = bool(k) and not left
+    c.circle(cx, cy, 14, fill=th.active)
+    if finished:
+        c.circle(cx, cy, 15, stroke=th.ok, sw=2)
+    elif k and k["page"] > k["from"]:
+        c.arc(cx, cy, 15, 0, 359.99, th.track, 2)
+        c.arc(cx, cy, 15, -90, 359.5 * (k["page"] - k["from"]) / (k["target"] - k["from"]), th.accent, 2)
+    icon(c, "check" if finished else "mushaf", cx, cy, 16, th.ok if finished else th.accent, 1.8 if finished else 1.4)
+    right = x + w - 45
+    if not k:
+        c.text("ورد القرآن", right, cy + 4.5, 12, th.text, "b")
+        c.text("ابدأ ختمة", x + 16, cy + 4.2, 11, th.sub, "r", "l")
+    elif finished:
+        c.text("ختمت القرآن، تقبّل الله" if k["page"] == PAGES else "تمّ ورد اليوم، تقبّل الله", right, cy + 4.5, 12, th.ok, "b")
+    else:
+        c.text("ورد القرآن", right, y + 17.5, 12, th.text, "b")
+        c.text(portion_phrase(k), right, y + 32.5, 10.5, th.sub)
+        bw = 62
+        ui.region("khatma_done", x + 6, y + 6, bw, h - 12, m.act.finish_portion)
+        bt = ui.hover("khatma_done")
+        c.rrect(x + 6, y + 6, bw, h - 12, 7, fill=mix(th.active, th.accent, bt))
+        c.text("أتممته", x + 6 + bw / 2, cy + 4, 11, mix(th.accent, th.on_accent, bt), "s", "c")
+        focus_ring(c, ui, th, "khatma_done", x + 6, y + 6, bw, h - 12, 7)
+    focus_ring(c, ui, th, "khatma", x, y, w, h, 11)
+
+
+def portion_phrase(k) -> str:
+    first, last = k["page"] + 1, k["target"]
+    return f"صفحة {last}" if first == last else f"من صفحة {first} إلى {last}"
 
 
 def _tasbih(c, ui, m, x, y, w, h) -> None:
@@ -962,6 +1025,161 @@ def _adhkar_header(c, ui, m, x, y, w, items, counts, done, tab, prefix) -> None:
         c.text(("أتممت أذكار الصباح كاملة", "أتممت أذكار المساء كاملة", f"أتممت أذكار صلاة {m.after_name}")[tab],
                x + w - 64, y + 46, 11.5, fade(th.sub, full))
         icon(c, ("Sunrise", "crescent", "beads")[tab], x + 34, y + h / 2, 26, fade(th.accent, full), 1.5)
+
+
+# --------------------------------------------------------------------------- prayers and khatma
+def draw_track(c, ui, m) -> None:
+    ui.begin()
+    th, W = m.theme, TRACK_W
+    glass(c, th, W, TRACK_H, max(0.94, m.glass))
+    window_header(c, ui, th, W, "صلواتي ووردي", m.act.close)
+    segmented(c, ui, th, "track_tabs", 20, 58, W - 40, 38, ("صلواتي", "ورد القرآن"), int(m.tab), m.act.set_tab, size=12.5)
+    (_track_prayers, _track_khatma)[int(m.tab)](c, ui, m, 20, W - 40)
+
+
+def _switches(c, ui, m, x, y, w, rows) -> None:
+    th = m.theme
+    c.rrect(x, y, w, 8 + 50 * len(rows), 12, fill=th.card, stroke=th.line)
+    for i, (key, title, sub) in enumerate(rows):
+        switch_row(c, ui, th, key, x, y + 4 + i * 50, w, 50, title, sub, bool(m.settings[key]),
+                   lambda key=key: m.act.toggle(key))
+        if i:
+            c.rrect(x + 16, y + 4 + i * 50, w - 32, 1, 0.1, fill=th.line)
+
+
+def _track_prayers(c, ui, m, x, w) -> None:
+    """The last seven days, today first; every circle can be marked or cleared."""
+    th, today, prayed = m.theme, m.now.date(), m.settings["prayed"]
+    col = lambda i: x + w - 128 - i * 58
+    for i, key in enumerate(OBLIGATORY_PRAYERS):
+        c.text(PRAYER_LABELS_AR[key], col(i), 126, 11.5, th.sub, "s", "c")
+    top, row = 138, 46
+    c.rrect(x, top, w, 7 * row, 14, fill=th.card, stroke=th.line)
+    for n in range(7):
+        day, y = today - timedelta(days=n), top + n * row
+        if n == 0:
+            c.rrect(x, y, w, row, 14, fill=th.active, stroke=th.active_edge)
+        elif n > 1:
+            c.rrect(x + 16, y, w - 32, 1, 0.1, fill=th.line)
+        name = ("اليوم", "أمس")[n] if n < 2 else DAYS_AR[day.weekday()]
+        c.text(name, x + w - 18, y + row / 2 + 4.8, 13, th.accent if n == 0 else th.text, "b" if n == 0 else "s")
+        for i, key in enumerate(OBLIGATORY_PRAYERS):
+            cx, cy, rid = col(i), y + row / 2, f"mark:{n}:{key}"
+            if not m.is_due(day, key):
+                c.circle(cx, cy, 2.5, fill=th.dim)  # its time has not come
+                continue
+            ui.region(rid, cx - 27, y + 2, 54, row - 4, lambda day=day, key=key: m.act.mark_prayer(day, key))
+            _mark(c, ui, th, rid, cx, cy, 12, str(i) in prayed.get(day.isoformat(), ""))
+            focus_ring(c, ui, th, rid, cx - 18, cy - 18, 36, 36, 9)
+
+    y, gap = top + 7 * row + 10, 10
+    done, due = week_score(prayed, today, sum(m.is_due(today, key) for key in OBLIGATORY_PRAYERS))
+    days = streak(prayed, today)
+    bw = (w - gap) / 2
+    for bx, value, label in ((x + bw + gap, f"{done} من {due}" if due else "0", "في آخر 7 أيام"),
+                             (x, days_phrase(days) if days else "0", "أيام كاملة متتالية")):
+        c.rrect(bx, y, bw, 58, 12, fill=th.card, stroke=th.line)
+        c.text(value, bx + bw / 2, y + 27, 16, th.accent, "b", "c")
+        c.text(label, bx + bw / 2, y + 45, 11, th.sub, "r", "c")
+    _switches(c, ui, m, x, y + 68, w, (
+        ("track_remind", "تذكير قبل خروج الوقت", "بطاقة واحدة قبلها بنصف ساعة، لو لم تعلّم عليها"),
+        ("track_on", "العلامات على الويدجت", "دائرة بجانب كل صلاة، اضغطها بعد أن تصلّي")))
+
+
+def _track_khatma(c, ui, m, x, w) -> None:
+    (_khatma_running if m.settings["khatma"] else _khatma_new)(c, ui, m, x, w)
+    _switches(c, ui, m, x, TRACK_H - 128, w, (
+        ("khatma_remind", "تذكير بعد العشاء", "بطاقة واحدة لو بقي شيء من ورد اليوم"),
+        ("khatma_on", "الورد على الويدجت", "صفحات اليوم وزر «أتممته»")))
+
+
+def _khatma_new(c, ui, m, x, w) -> None:
+    th, W = m.theme, TRACK_W
+    c.circle(W / 2, 154, 34, fill=th.active, stroke=th.active_edge)
+    icon(c, "mushaf", W / 2, 154, 32, th.accent, 1.5)
+    c.text("في كم يوم تحب أن تختم القرآن؟", W / 2, 218, 16, th.text, "b", "c")
+    segmented(c, ui, th, "khatma_days", x, 236, w, 40, tuple(f"{n} يومًا" if n > 10 else f"{n} أيام" for n in KHATMA_DAYS),
+              KHATMA_DAYS.index(m.khatma_days), lambda i: m.act.choose_khatma(KHATMA_DAYS[i]), size=12)
+    c.rrect(x, 290, w, 78, 14, fill=th.active, stroke=th.active_edge)
+    pages = daily_pages(m.khatma_days, PAGES - m.khatma_page)
+    c.text(f"{pages_phrase(pages)} كل يوم", W / 2, 322, 18, th.accent, "b", "c")
+    c.text(f"يعني حوالي {pages_phrase(math.ceil(pages / 5))} بعد كل صلاة", W / 2, 348, 12, th.sub, "r", "c")
+    c.rrect(x, 382, w, 56, 12, fill=th.card, stroke=th.line)
+    c.text("أبدأ من", x + w - 16, 406, 12.5, th.text, "s")
+    c.text(f"صفحة {m.khatma_page + 1}  ·  سورة {surah_at(m.khatma_page + 1)}", x + w - 16, 425, 11, th.sub)
+    pill_button(c, ui, th, "khatma_from", x + 14, 393, 150, 34, "قرأت جزءًا بالفعل", m.act.ask_page, size=11.5)
+    pill_button(c, ui, th, "khatma_start", x, 454, w, 44, "ابدأ الختمة", m.act.start_khatma, primary=True, ic="mushaf", size=14)
+
+
+def _khatma_running(c, ui, m, x, w) -> None:
+    th, k, left = m.theme, m.settings["khatma"], m.khatma_left
+    page, finished = k["page"], k["page"] == PAGES
+    # ---- today
+    y, h = 108, 126
+    full = ui.ease("khatma:full", 0.0 if left else 1.0)
+    c.rrect(x, y, w, h, 14, fill=mix(th.active, fade(th.ok, 0.16), full), stroke=mix(th.active_edge, fade(th.ok, 0.55), full))
+    right = x + w - 18
+    cx, cy = x + 62, y + h / 2
+    if left:
+        size = k["target"] - k["from"]
+        c.text("ورد اليوم", right, y + 29, 12, th.accent, "s")
+        text = portion_phrase(k)
+        c.text(text, right, y + 61, fit(c, text, 19, "b", w - 150), th.text, "b")
+        c.text(f"سورة {surah_at(page + 1)}  ·  الجزء {juz_at(page + 1)}", right, y + 86, 12, th.sub)
+        c.text(f"حوالي {pages_phrase(math.ceil(size / 5))} بعد كل صلاة", right, y + 106, 11, th.sub)
+        c.arc(cx, cy, 40, 0, 359.99, th.track, 6)
+        part = ui.ease("khatma:part", (page - k["from"]) / size)
+        if part > 0.004:
+            c.arc(cx, cy, 40, -90, 359.5 * part, th.accent_hi, 6, th.accent_lo)
+        c.text(str(left), cx, cy + 4, 21, th.text, "b", "c", rtl=False)
+        c.text("باقية", cx, cy + 20, 10.5, th.sub, "r", "c")
+    else:
+        c.text("مبارك ختم القرآن" if finished else "تمّ ورد اليوم", right, y + 56, 20, th.text, "b")
+        c.text("تقبّل الله منك، ونفعك بما قرأت" if finished else
+               f"ورد الغد يبدأ من صفحة {page + 1}", right, y + 84, 12, th.sub)
+        _done_mark(c, th, cx, cy, 30, full)
+    # ---- what to do with it
+    y = 246
+    if finished:
+        pill_button(c, ui, th, "khatma_end", x, y, w, 44, "ابدأ ختمة جديدة", m.act.end_khatma, primary=True, ic="mushaf", size=13.5)
+    elif left:
+        pill_button(c, ui, th, "khatma_finish", x + 148, y, w - 148, 44, "أتممت ورد اليوم", m.act.finish_portion,
+                    primary=True, ic="check", size=13.5)
+        pill_button(c, ui, th, "khatma_open", x, y, 138, 44, "افتح المصحف", m.act.open_mushaf, size=12)
+    else:
+        pill_button(c, ui, th, "khatma_more", x + 148, y, w - 148, 44, "أكمل القراءة في المصحف", m.act.open_mushaf,
+                    ic="mushaf", size=12.5)
+        pill_button(c, ui, th, "khatma_undo", x, y, 138, 44, "تراجع", m.act.undo_portion, enabled=page > k["from"], size=12)
+    # ---- where the reader stopped
+    y = 302
+    c.rrect(x, y, w, 60, 12, fill=th.card, stroke=th.line)
+    c.text("آخر صفحة قرأتها", x + w - 16, y + 26, 12.5, th.text, "s")
+    c.text("اضغط على الرقم لتكتبه", x + w - 16, y + 44, 11, th.sub)
+    c.rrect(x + 14, y + 11, 168, 38, 9, fill=th.track)
+    icon_button(c, ui, th, "page-", "minus", x + 34, y + 30, 32, lambda: m.act.set_page(page - 1), glyph=16)
+    icon_button(c, ui, th, "page+", "plus", x + 162, y + 30, 32, lambda: m.act.set_page(page + 1), glyph=16)
+    ui.region("page", x + 56, y + 13, 84, 34, m.act.ask_page)
+    c.rrect(x + 56, y + 13, 84, 34, 7, fill=fade(th.press, ui.hover("page")))
+    c.text(str(page), x + 98, y + 36, 17, th.accent, "b", "c", rtl=False)
+    focus_ring(c, ui, th, "page", x + 56, y + 13, 84, 34, 7)
+    # ---- the whole khatma
+    y = 374
+    c.rrect(x, y, w, 144, 12, fill=th.card, stroke=th.line)
+    c.text("الختمة", x + w - 16, y + 27, 12.5, th.text, "s")
+    c.text(f"{page} من {PAGES} صفحة  ·  {page * 100 // PAGES}%", x + 16, y + 27, 12, th.accent, "s", "l")
+    c.rrect(x + 16, y + 40, w - 32, 8, 4, fill=th.track)
+    part = ui.ease("khatma:all", page / PAGES)
+    if part > 0:
+        fw = max(8.0, (w - 32) * part)
+        c.rrect(x + w - 16 - fw, y + 40, fw, 8, 4, fill=th.ok if finished else th.accent)
+    end = last_day(k)
+    note = "اكتملت الختمة" if finished else \
+        f"تختم إن شاء الله {DAYS_AR[end.weekday()]} {end.day} {GREGORIAN_MONTHS_AR[end.month - 1]}"
+    c.text(note, x + w - 16, y + 74, 12, th.text, "s")
+    if not finished:
+        c.text("لو فاتك يوم يتوزّع الباقي على الأيام وحده", x + w - 16, y + 94, 11, th.sub)
+        pill_button(c, ui, th, "khatma_end", x + 16, y + 105, w - 32, 28, "اضغط مرة أخرى للتأكيد" if m.khatma_armed
+                    else "ابدأ ختمة جديدة من الأول", m.act.end_khatma, size=11.5)
 
 
 # --------------------------------------------------------------------------- toasts

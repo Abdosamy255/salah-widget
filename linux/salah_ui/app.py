@@ -256,12 +256,12 @@ class WidgetWindow(GlassWindow):
             now=a.now, today=a.schedule, next=a.next, progress=a.progress, city=str(a.settings["city"]),
             date_line=a.date_line, occasion=a.occasion_text, adhkar_evening=a.adhkar_evening,
             adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, meal=a.meal,
-            tasbih_on=bool(a.settings["tasbih_on"]), tasbih=a.tasbih, tasbih_armed=a.tasbih_armed, act=a)
+            **a.widget_extras(), act=a)
 
     def _key(self):
         a = self.app
         return (a.now.date(), a.next.prayer_time, sum(t <= a.now for t in a.schedule.values()),
-                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label, a.tasbih, a.meal, a.date_line)
+                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label, a.meal, a.date_line, a.widget_state())
 
     def refresh(self) -> None:
         if not self._morph:
@@ -387,7 +387,7 @@ class Dialog(GlassWindow):
         self.fit = min(1.0, area.height() * 0.97 / h)  # a small screen shows the whole window, smaller
         super().__init__(app, title, w, h, Window.Dialog if app.widget_covers_dialogs() else Window.Window)
         x = area.x() + (area.width() - self.width()) // 2
-        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win
+        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win
         if other:  # sit beside the window that is already open
             r = other.frameGeometry()
             left = r.left() - 16 - self.width()
@@ -583,7 +583,7 @@ class App(Habits, QtCore.QObject):
         self.theme = get_theme(self.settings["theme"])
         self.notified: set[str] = set()
         self.widget: WidgetWindow | None = None
-        self.settings_win = self.occasions_win = self.duas_win = self.adhkar_win = None
+        self.settings_win = self.occasions_win = self.duas_win = self.adhkar_win = self.track_win = None
         self.input_win: TextInput | None = None
         self.init_habits()
         self.toast: Toast | None = None
@@ -604,7 +604,8 @@ class App(Habits, QtCore.QObject):
         self._copy_timer = _timer(self, self._copy_done)
         self._timers = {"reset": _timer(self, self.disarm_reset),
                         "next": _timer(self, lambda: self.step_adhkar_page(1)),
-                        "dua": _timer(self, self.disarm_dua), "tasbih": _timer(self, self.disarm_tasbih)}
+                        "dua": _timer(self, self.disarm_dua), "tasbih": _timer(self, self.disarm_tasbih),
+                        "khatma": _timer(self, self.disarm_khatma)}
         self._update_timer = _timer(self, self.check_update)
         self.located.connect(self.location_result)
         self.update_news.connect(self.update_changed)
@@ -829,7 +830,7 @@ class App(Habits, QtCore.QObject):
         self.widget.refresh()
         if self.visible:
             self.widget.fade(True)
-        for dialog in (self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win):
+        for dialog in (self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
             if dialog and self.visible and self.widget_covers_dialogs():
                 dialog.hide()  # the window manager reads the new relation when the window appears
                 dialog.bring_to_front()
@@ -883,7 +884,7 @@ class App(Habits, QtCore.QObject):
 
     # ---- settings: every change applies and is saved at once
     def refresh_all(self) -> None:
-        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win):
+        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
             if w:
                 w.refresh()
         self.sync_menu()
@@ -1063,8 +1064,8 @@ class App(Habits, QtCore.QObject):
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
                 self.show_toast("notice", f"تم التحديث إلى {VERSION}",
-                                "جديد: الأذان بأصوات مشايخ مصر. اضغط هنا لتختار",
-                                "bell", 20.0, self.open_sound_settings)
+                                "جديد: علّم على صلاتك، وتابع وردك من القرآن. اضغط هنا",
+                                "check", 20.0, self.open_track)
             save_settings(self.settings)
 
     # ---- what habits.py needs from this system
@@ -1131,8 +1132,13 @@ class App(Habits, QtCore.QObject):
                       views.draw_adhkar, tab=int(self.adhkar_evening)):
             self.show_first_unfinished()
 
+    def open_track(self, tab: int = 0) -> None:
+        if not self._open("track_win", "صلواتي ووردي", views.TRACK_W, views.TRACK_H, views.draw_track, tab=tab):
+            self.track_win.tab = tab
+            self.track_win.refresh()
+
     def dialog_closed(self, dialog: Dialog) -> None:
-        for name in ("settings_win", "occasions_win", "duas_win", "adhkar_win"):
+        for name in ("settings_win", "occasions_win", "duas_win", "adhkar_win", "track_win"):
             if getattr(self, name) is dialog:
                 setattr(self, name, None)
 
@@ -1145,6 +1151,7 @@ class App(Habits, QtCore.QObject):
         for item in (
             ("stop_sound", "إيقاف الصوت"),
             ("toggle_show", ""),
+            ("open_track", "صلواتي ووردي"),
             ("open_adhkar", "الأذكار"),
             ("open_duas", "الأدعية المختارة"),
             ("add_dua", "أضف دعاءً من عندك"),
@@ -1208,7 +1215,7 @@ class App(Habits, QtCore.QObject):
         self.listener.close()
         self.tray.hide()
         for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win,
-                  self.widget):
+                  self.track_win, self.widget):
             if w:
                 w.close()
         self.qt_app.quit()

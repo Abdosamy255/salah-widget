@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from prayer_times import CITIES, get_next_prayer, get_upcoming_occasions, gregorian_to_hijri_ar, hijri_to_gregorian
+from prayer_times import CITIES, calculate_prayer_times, get_next_prayer, get_upcoming_occasions, gregorian_to_hijri_ar, hijri_to_gregorian
 
 from salah_ui import extras, habits, views
 from salah_ui.core import (
@@ -42,7 +42,7 @@ class FakeApp(habits.Habits):
         self.settings = json.loads(json.dumps(DEFAULT_SETTINGS))
         self.settings.update(settings)
         self.toast, self.toast_kind = None, ""
-        self.widget = self.duas_win = self.adhkar_win = self.settings_win = None
+        self.widget = self.duas_win = self.adhkar_win = self.settings_win = self.track_win = None
         self.visible, self.busy, self.notified, self.shown, self.alerts = True, False, set(), [], []
         self.timers: set[str] = set()
         self.init_habits()
@@ -53,6 +53,8 @@ class FakeApp(habits.Habits):
         lat, lng = CITIES["المنيا"]
         self.now, self._day = now, now.date()
         self.today, self.next = get_next_prayer(now, lat, lng, 2.0)
+        self.schedule = self.today if self.next.prayer_time.date() == now.date() else calculate_prayer_times(
+            now.date() + timedelta(days=1), lat, lng, 2.0)
         self.occasions = get_upcoming_occasions(self._day, shift)
         self.date_line = views.date_line(now, gregorian_to_hijri_ar(self._day + timedelta(days=shift)))
         self.new_day()
@@ -88,6 +90,10 @@ class FakeApp(habits.Habits):
 
     def ask_text(self, title, text, done):
         self.asked = (title, text, done)
+
+    def open_track(self, tab=0):
+        self.track_win = self.track_win or FakeWindow()
+        self.track_win.tab = tab
 
     def open_duas(self):
         self.duas_win = self.duas_win or FakeWindow()

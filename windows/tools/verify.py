@@ -58,11 +58,14 @@ def render_previews() -> None:
         def __getattr__(self, name):
             return lambda *a: None
 
+    from salah_ui.track import at_page, new_khatma
+
     now = datetime(2026, 12, 30, 14, 5, 17)
     lat, lng = CITIES["المنيا"]
     today, nxt = get_next_prayer(now, lat, lng, 2.0)
     occ = get_upcoming_occasions(now.date())
-    settings = dict(DEFAULT_SETTINGS, city="المنيا")
+    KHATMA = at_page(new_khatma("2026-12-30", 30, 62), 70)
+    settings = dict(DEFAULT_SETTINGS, city="المنيا", khatma=KHATMA, prayed={"2026-12-29": "01234", "2026-12-30": "0"})
 
     def model(theme, **extra):
         m = SimpleNamespace(
@@ -72,14 +75,17 @@ def render_previews() -> None:
             adhkar_evening=True, adhkar_done=5, copied_dua="", reset_armed=False, update="",
             adhkar_counts_morning={}, adhkar_counts_evening={}, after_counts={0: 3, 4: 12}, after_name="الظهر",
             my_duas=["اللهم بارك لي في وقتي وعلّمني ما ينفعني", "يا رب"], dua_armed=1, hijri="21 رجب 1448 هـ", voice_group=0,
-            meal="", tasbih_on=True, tasbih=47, tasbih_armed=False,
+            meal="", tasbih_on=True, tasbih=47, tasbih_armed=False, track_on=True, khatma_on=True,
+            is_marked=lambda day, key: key == "Fajr", khatma=KHATMA,
+            is_due=lambda day, key: day < now.date() or today[key] <= now, khatma_days=30, khatma_page=0,
+            khatma_armed=False, khatma_left=KHATMA["target"] - KHATMA["page"],
             tab=0, act=Act(), playing=False, library=__import__("adhan").Library([], "", None), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)
         return m
 
     for name in THEMES:
         for compact in (False, True):
-            c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True}), 1.5)
+            c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True, "khatma_on": True}), 1.5)
             m = model(name, compact=compact)
             t = time.perf_counter()
             V.draw_widget(c, UI(), m)
@@ -87,7 +93,7 @@ def render_previews() -> None:
             say(f"draw {name} compact={compact}: {(time.perf_counter() - t) * 1000:.1f} ms")
             c.save_png(os.path.join(OUT, f"widget_{name}{'_compact' if compact else ''}.png"))
     for compact in (False, True):
-        c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True}), 1.5)
+        c = Canvas(V.WIDGET_W, V.widget_height({"compact": compact, "tasbih_on": True, "khatma_on": True}), 1.5)
         m = model("sand", compact=compact, update="تحديث", city="المدينة المنورة")
         V.draw_widget(c, UI(), m)
         V.draw_widget_dynamic(c, m)
@@ -96,6 +102,11 @@ def render_previews() -> None:
         c = Canvas(V.SETTINGS_W, V.SETTINGS_H, 1.5)
         V.draw_settings(c, UI(), model("emerald", tab=tab))
         c.save_png(os.path.join(OUT, f"settings_{tab}.png"))
+    for name in THEMES:
+        for tab, chosen in enumerate((settings, settings, dict(settings, khatma={}))):
+            c = Canvas(V.TRACK_W, V.TRACK_H, 1.5)
+            V.draw_track(c, UI(), model(name, tab=min(tab, 1), settings=chosen))
+            c.save_png(os.path.join(OUT, f"track_{name}_{tab}.png"))
     c = Canvas(V.OCCASIONS_W, V.OCCASIONS_H, 1.5)
     V.draw_occasions(c, UI(), model("emerald"))
     c.save_png(os.path.join(OUT, "occasions.png"))

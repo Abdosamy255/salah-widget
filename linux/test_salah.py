@@ -138,7 +138,7 @@ class TestAppHelpers(unittest.TestCase):
         windows = os.path.join(os.path.dirname(HERE), "windows")
         if not os.path.isdir(windows):
             self.skipTest("only in the repository")
-        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "test_habits.py", "salah_ui/extras.py", "salah_ui/habits.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
+        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "test_habits.py", "test_track.py", "salah_ui/extras.py", "salah_ui/habits.py", "salah_ui/track.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
             with open(os.path.join(HERE, name), "rb") as a, open(os.path.join(windows, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), f"copy {name} to the other version too")
 
@@ -527,8 +527,10 @@ class TestWholeApp(unittest.TestCase):
 
     def test_every_button_of_every_window(self) -> None:
         a = self.app
+        a.open_url = lambda url: None
+        self.addCleanup(lambda: a.__dict__.pop("open_url", None))
         for opener, name, tabs in (("settings", "settings_win", 4), ("occasions", "occasions_win", 1),
-                                   ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2)):
+                                   ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2), ("khatma", "track_win", 2)):
             self.press(a.widget, opener)
             window = getattr(a, name)
             self.assertIsNotNone(window, name)
@@ -546,6 +548,37 @@ class TestWholeApp(unittest.TestCase):
             self.wait(0.5)
             self.assertIsNone(getattr(a, name))
         self.assertTrue(self.saved()["theme"])
+
+    def test_marks_and_khatma(self) -> None:
+        a = self.app
+        a.settings.update(prayed={}, khatma={}, khatma_on=True, track_on=True, compact=False)
+        a.open_track()
+        window = a.track_win
+        yesterday = a.now.date() - timedelta(days=1)
+        window.ui.get("mark:1:Isha").click()
+        self.assertEqual(a.settings["prayed"], {yesterday.isoformat(): "4"})
+        a.open_khatma()
+        self.assertIs(a.track_win, window)
+        window.ui.get("khatma_days:0").click()
+        window.ui.get("khatma_start").click()
+        a.widget.refresh()
+        a.widget.ui.get("khatma_done").click()
+        self.assertEqual(a.settings["khatma"]["page"], 87)
+        window.ui.get("page").click()
+        a.input_win.edit.setPlainText("٩٠")
+        a.input_win.save()
+        self.assertEqual(a.settings["khatma"]["page"], 90)
+        a.toggle("khatma_on")
+        self.wait(0.6)
+        self.assertIsNone(a.widget.ui.get("khatma"))
+        a.toggle("khatma_on")
+        self.wait(0.6)
+        window.ui.get("khatma_end").click()
+        a.disarm_khatma()
+        self.assertTrue(a.settings["khatma"])
+        window.destroy_window()
+        self.assertIsNone(a.track_win)
+        a.settings.update(prayed={}, khatma={})
 
     def test_own_duas_counter_and_after_prayer(self) -> None:
         from salah_ui import views
@@ -577,7 +610,7 @@ class TestWholeApp(unittest.TestCase):
         self.assertEqual(a.settings["tasbih"]["count"], 3)
         a.toggle("tasbih_on")
         self.wait(0.6)
-        self.assertAlmostEqual(a.widget.height(), views.WIDGET_H * a.widget.fit, delta=1)
+        self.assertAlmostEqual(a.widget.height(), (views.WIDGET_H + views.KHATMA_H) * a.widget.fit, delta=1)
         self.assertIsNone(a.widget.ui.get("tasbih"))
         a.toggle("tasbih_on")
         self.wait(0.6)

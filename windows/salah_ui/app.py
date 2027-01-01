@@ -35,8 +35,8 @@ from .habits import HABIT_ACTIONS, PRAYER_CARDS, Habits
 from .theme import get_theme
 
 TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER, \
-    DUA_TIMER, TASBIH_TIMER = range(1, 12)
-TIMERS = {"next": NEXT_TIMER, "reset": RESET_TIMER, "dua": DUA_TIMER, "tasbih": TASBIH_TIMER}
+    DUA_TIMER, TASBIH_TIMER, KHATMA_TIMER = range(1, 13)
+TIMERS = {"next": NEXT_TIMER, "reset": RESET_TIMER, "dua": DUA_TIMER, "tasbih": TASBIH_TIMER, "khatma": KHATMA_TIMER}
 LOCATED, UPDATE_CHANGED, SOUND_CHANGED = 0, 1, 2  # what a WM_APP_WAKE from a worker thread is about
 UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 
@@ -75,12 +75,12 @@ class WidgetWindow(win.GlassWindow):
             now=a.now, today=a.schedule, next=a.next, progress=a.progress, city=str(a.settings["city"]),
             date_line=a.date_line, occasion=a.occasion_text, adhkar_evening=a.adhkar_evening,
             adhkar_done=a.adhkar_done(a.adhkar_evening), update=a.updater.label, meal=a.meal,
-            tasbih_on=bool(a.settings["tasbih_on"]), tasbih=a.tasbih, tasbih_armed=a.tasbih_armed, act=a)
+            **a.widget_extras(), act=a)
 
     def _key(self):
         a = self.app
         return (a.now.date(), a.next.prayer_time, sum(t <= a.now for t in a.schedule.values()),
-                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label, a.tasbih, a.meal, a.date_line)
+                a.adhkar_evening, a.adhkar_done(a.adhkar_evening), a.updater.label, a.meal, a.date_line, a.widget_state())
 
     def draw(self) -> None:
         if self._morph:
@@ -251,7 +251,7 @@ class Dialog(win.GlassWindow):
         scale = min(scale, (work.bottom - work.top) * 0.97 / h)
         pw, ph = round(w * scale), round(h * scale)
         x = (work.left + work.right - pw) // 2
-        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win
+        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win
         if other:  # sit beside the window that is already open
             r = other.rect()
             gap = round(16 * scale)
@@ -320,6 +320,8 @@ class Host(win.Window):
                 app.disarm_dua()
             elif wparam == TASBIH_TIMER:
                 app.disarm_tasbih()
+            elif wparam == KHATMA_TIMER:
+                app.disarm_khatma()
             elif wparam == UPDATE_TIMER:
                 app.check_update()
             return 0
@@ -353,6 +355,7 @@ class App(Habits):
         self.occasions_win = None
         self.duas_win = None
         self.adhkar_win = None
+        self.track_win = None
         self.input_win = None
         self.init_habits()
         self.toast = None
@@ -600,7 +603,7 @@ class App(Habits):
 
     # ---- settings: every change applies and is saved at once
     def refresh_all(self) -> None:
-        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win):
+        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
             if w:
                 w.refresh()
 
@@ -768,8 +771,8 @@ class App(Habits):
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
                 self.show_toast("notice", f"تم التحديث إلى {VERSION}",
-                                "جديد: الأذان بأصوات مشايخ مصر. اضغط هنا لتختار",
-                                "bell", 20.0, self.open_sound_settings)
+                                "جديد: علّم على صلاتك، وتابع وردك من القرآن. اضغط هنا",
+                                "check", 20.0, self.open_track)
             save_settings(self.settings)
 
     # ---- what habits.py needs from this system
@@ -850,6 +853,14 @@ class App(Habits):
                                      views.draw_adhkar, tab=int(self.adhkar_evening))
             self.show_first_unfinished()
 
+    def open_track(self, tab: int = 0) -> None:
+        if self.track_win:
+            self.track_win.tab = tab
+            self.track_win.refresh()
+            self.track_win.bring_to_front()
+        else:
+            self.track_win = Dialog(self, "صلواتي ووردي", views.TRACK_W, views.TRACK_H, views.draw_track, tab=tab)
+
     def dialog_closed(self, dialog) -> None:
         if self.settings_win is dialog:
             self.settings_win = None
@@ -859,11 +870,14 @@ class App(Habits):
             self.duas_win = None
         if self.adhkar_win is dialog:
             self.adhkar_win = None
+        if self.track_win is dialog:
+            self.track_win = None
 
     def show_menu(self) -> None:
         s = self.settings
         command = win.popup_menu(self.host.hwnd, ([("stop_sound", "إيقاف الصوت", False), None] if self.player.playing else []) + [
             ("toggle_show", "إخفاء الويدجت" if self.visible else "إظهار الويدجت", False),
+            ("open_track", "صلواتي ووردي", False),
             ("open_adhkar", "الأذكار", False),
             ("open_duas", "الأدعية المختارة", False),
             ("add_dua", "أضف دعاءً من عندك", False),
@@ -892,7 +906,8 @@ class App(Habits):
         self.player.stop()
         save_settings(self.settings)
         self.tray.remove()
-        for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.widget):
+        for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win,
+                  self.widget):
             if w:
                 w.destroy()
         win.user32.PostQuitMessage(0)

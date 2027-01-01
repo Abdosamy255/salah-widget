@@ -17,6 +17,7 @@ import adhan
 from prayer_times import CITIES, OBLIGATORY_PRAYERS, calculate_prayer_times
 
 from .extras import EXTRA_SETTINGS, after_prayer_adhkar, clean_duas
+from .track import TRACK_SETTINGS, clean_khatma, clean_prayed
 
 FROZEN = bool(getattr(sys, "frozen", False))
 SCRIPT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
@@ -443,6 +444,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "pos_x": None,
     "pos_y": None,
     **EXTRA_SETTINGS,
+    **TRACK_SETTINGS,
 }
 
 
@@ -469,6 +471,7 @@ def load_settings(path: str = SETTINGS_PATH) -> dict[str, object]:
     except (TypeError, ValueError):
         cfg["lat"], cfg["lng"] = CITIES.get(str(cfg.get("city")), CITIES["القاهرة"])
     cfg["my_duas"] = clean_duas(cfg["my_duas"])
+    cfg["prayed"], cfg["khatma"] = clean_prayed(cfg["prayed"]), clean_khatma(cfg["khatma"])
     return cfg
 
 
