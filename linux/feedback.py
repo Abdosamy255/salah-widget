@@ -11,8 +11,8 @@ import subprocess
 import sys
 import threading
 
-FORM = ""  # the long id in the public address of the form
-FIELDS = {"kind": "", "message": "", "contact": "", "about": ""}  # our name -> "entry.<number>" of the question
+FORM = "1FAIpQLScY3K14Eg-xeEFSG9KY9fMMyWY61aD-FJC6aZ7PwXg31hFK1Q"  # the id in the public address of the form
+FIELDS = {"kind": "entry.202072071", "message": "entry.1903480042", "contact": "entry.609856100", "about": "entry.694177277"}
 ADDRESS = "https://docs.google.com/forms/d/e/{}/formResponse"
 MAX_MESSAGE, MAX_CONTACT = 2000, 120
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash on Windows
