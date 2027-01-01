@@ -209,7 +209,9 @@ class Habits:
 
     def ask_page(self) -> None:
         k = self.settings["khatma"]
-        self.ask_text("آخر صفحة قرأتها، من 0 إلى 604", str(k["page"] if k else self.khatma_page), self._page_written)
+        page = k["page"] if k else self.khatma_page
+        now = f" (المسجّلة الآن {page})" if page else ""
+        self.ask_text(f"آخر صفحة قرأتها، من 0 إلى {PAGES}{now}", "", self._page_written)  # empty: the number is typed anew
 
     def _page_written(self, text: str) -> None:
         page = read_number(text)

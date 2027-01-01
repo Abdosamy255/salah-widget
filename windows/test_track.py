@@ -151,6 +151,7 @@ class TestKhatma(unittest.TestCase):
         app.start_khatma()
         self.assertEqual(app.khatma_left(), 11)
         app.ask_page()
+        self.assertEqual(app.asked[1], "")
         app.asked[2]("٥")
         self.assertEqual(app.khatma_left(), 6)
         for wrong in ("", "abc", "605", "-1", "5.5"):
