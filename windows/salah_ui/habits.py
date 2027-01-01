@@ -1,7 +1,7 @@
 """What the app does around the prayer times, the same on Windows and Linux.
 
 ``Habits`` is a part of ``App``. The system-specific half provides show_toast, open_adhkar,
-open_settings, open_track, start_timer, stop_timer, save_soon, ask_text, is_busy and open_url.
+open_settings, open_track, open_feedback, start_timer, stop_timer, save_soon, ask_text, is_busy and open_url.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import random
 import time
 
 from adhan import EGYPT, VOICES
+from feedback import MAX_CONTACT, MAX_MESSAGE, clean
 from prayer_times import OBLIGATORY_PRAYERS, PRAYER_LABELS_AR, format_time_12h_ar
 
 from . import views
@@ -245,6 +246,40 @@ class Habits:
 
     def open_khatma(self) -> None:
         self.open_track(KHATMA)
+
+    # ---- a message to the developer
+    def feedback_kind(self, kind: int) -> None:
+        self.sender.kind = kind
+        self.feedback_win.refresh()
+
+    def write_message(self) -> None:
+        self.ask_text("اكتب المشكلة بالتفصيل" if self.sender.kind == 0 else "اكتب الميزة التي تتمنّاها",
+                      self.sender.message, lambda text: self._feedback_written("message", clean(text, MAX_MESSAGE)))
+
+    def write_contact(self) -> None:
+        self.ask_text("إيميل أو رقم للرد عليك (اختياري)", self.sender.contact,
+                      lambda text: self._feedback_written("contact", clean(text, MAX_CONTACT).replace("\n", " ")))
+
+    def _feedback_written(self, part: str, text: str) -> None:
+        setattr(self.sender, part, text)
+        if self.sender.state != "sending":
+            self.sender.state = "writing"
+        if self.feedback_win:
+            self.feedback_win.refresh()
+
+    def send_feedback(self) -> None:
+        self.sender.start()
+        self.feedback_win.refresh()
+
+    def feedback_changed(self) -> None:
+        """The message arrived, or could not be sent."""
+        if self.feedback_win:
+            self.feedback_win.refresh()
+        elif self.sender.state == "sent":
+            self.show_toast("notice", "وصلت رسالتك", "شكرًا لك، رأيك يحسّن البرنامج", "check", 8.0)
+        elif self.sender.state == "failed":
+            self.show_toast("notice", "لم تُرسل رسالتك", "كلامك محفوظ. اضغط هنا لتحاول مرة أخرى", "pencil", 14.0,
+                            self.open_feedback)
 
     # ---- floating cards
     def show_dhikr(self, automatic: bool = False) -> None:
@@ -500,11 +535,12 @@ class Habits:
             copied_dua=self.copied_dua, reset_armed=self.reset_armed, my_duas=self.settings["my_duas"],
             dua_armed=self.dua_armed, voice_group=self.voice_group, after_counts=self.after_counts, after_name=PRAYER_LABELS_AR[self.after_key],
             adhkar_counts_morning=self.adhkar_counts_morning, adhkar_counts_evening=self.adhkar_counts_evening,
-            now=self.now, is_due=self.is_due, khatma_days=self.khatma_days, khatma_page=self.khatma_page,
+            sender=self.sender, now=self.now, is_due=self.is_due, khatma_days=self.khatma_days, khatma_page=self.khatma_page,
             khatma_armed=self.khatma_armed, khatma_left=self.khatma_left(),
             hijri=self.date_line.split("·")[-1].strip())
 
 
 HABIT_ACTIONS = ("show_dhikr", "show_dua", "copy_dua", "add_dua", "edit_dua", "delete_dua", "tap_adhkar",
                  "step_adhkar_page", "reset_adhkar", "show_voices", "mark_prayer", "choose_khatma", "start_khatma", "set_page",
-                 "finish_portion", "undo_portion", "ask_page", "open_mushaf", "end_khatma")
+                 "finish_portion", "undo_portion", "ask_page", "open_mushaf", "end_khatma", "open_feedback",
+                 "feedback_kind", "write_message", "write_contact", "send_feedback")

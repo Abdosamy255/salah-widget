@@ -19,6 +19,7 @@ from prayer_times import (
 )
 
 import adhan
+from feedback import Sender
 from updates import SITE_URL, VERSION, Updater
 
 from . import views
@@ -387,7 +388,7 @@ class Dialog(GlassWindow):
         self.fit = min(1.0, area.height() * 0.97 / h)  # a small screen shows the whole window, smaller
         super().__init__(app, title, w, h, Window.Dialog if app.widget_covers_dialogs() else Window.Window)
         x = area.x() + (area.width() - self.width()) // 2
-        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win
+        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win or app.feedback_win
         if other:  # sit beside the window that is already open
             r = other.frameGeometry()
             left = r.left() - 16 - self.width()
@@ -571,6 +572,7 @@ class App(Habits, QtCore.QObject):
     located = Signal(object)
     update_news = Signal()
     sound_news = Signal()
+    feedback_news = Signal()
 
     def __init__(self, qt_app, start_hidden: bool = False) -> None:
         super().__init__()
@@ -584,6 +586,7 @@ class App(Habits, QtCore.QObject):
         self.notified: set[str] = set()
         self.widget: WidgetWindow | None = None
         self.settings_win = self.occasions_win = self.duas_win = self.adhkar_win = self.track_win = None
+        self.feedback_win = None
         self.input_win: TextInput | None = None
         self.init_habits()
         self.toast: Toast | None = None
@@ -613,6 +616,8 @@ class App(Habits, QtCore.QObject):
         self.sound_news.connect(self.sound_changed)
         self.player = Player(self._post_sound_news, log_msg)
         self.library = adhan.Library(app_command(), ADHAN_DIR, self._post_sound_news, log_msg)
+        self.feedback_news.connect(self.feedback_changed)
+        self.sender = Sender(app_command(), VERSION, self._post_feedback_news, log_msg)
         self._asked_for_update = False    # the user is waiting for an answer to a check
         self.restart = False
 
@@ -830,7 +835,8 @@ class App(Habits, QtCore.QObject):
         self.widget.refresh()
         if self.visible:
             self.widget.fade(True)
-        for dialog in (self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
+        for dialog in (self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win,
+                       self.feedback_win):
             if dialog and self.visible and self.widget_covers_dialogs():
                 dialog.hide()  # the window manager reads the new relation when the window appears
                 dialog.bring_to_front()
@@ -884,7 +890,8 @@ class App(Habits, QtCore.QObject):
 
     # ---- settings: every change applies and is saved at once
     def refresh_all(self) -> None:
-        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
+        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win,
+                  self.feedback_win):
             if w:
                 w.refresh()
         self.sync_menu()
@@ -1064,8 +1071,8 @@ class App(Habits, QtCore.QObject):
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
                 self.show_toast("notice", f"تم التحديث إلى {VERSION}",
-                                "جديد: علّم على صلاتك، وتابع وردك من القرآن. اضغط هنا",
-                                "check", 20.0, self.open_track)
+                                "جديد: اكتب لنا أي مشكلة أو اقتراح من داخل البرنامج. اضغط هنا",
+                                "pencil", 20.0, self.open_feedback)
             save_settings(self.settings)
 
     # ---- what habits.py needs from this system
@@ -1137,8 +1144,17 @@ class App(Habits, QtCore.QObject):
             self.track_win.tab = tab
             self.track_win.refresh()
 
+    def open_feedback(self) -> None:
+        self._open("feedback_win", "مشكلة أو اقتراح", views.FEEDBACK_W, views.FEEDBACK_H, views.draw_feedback)
+
+    def _post_feedback_news(self) -> None:
+        try:
+            self.feedback_news.emit()
+        except RuntimeError:
+            pass  # the app closed in the meantime
+
     def dialog_closed(self, dialog: Dialog) -> None:
-        for name in ("settings_win", "occasions_win", "duas_win", "adhkar_win", "track_win"):
+        for name in ("settings_win", "occasions_win", "duas_win", "adhkar_win", "track_win", "feedback_win"):
             if getattr(self, name) is dialog:
                 setattr(self, name, None)
 
@@ -1164,6 +1180,7 @@ class App(Habits, QtCore.QObject):
             ("toggle_lock", "قفل المكان", "locked"),
             ("toggle_startup", STARTUP_LABEL, "startup"),
             None,
+            ("open_feedback", "مشكلة أو اقتراح"),
             ("ask_for_update", ""),
             ("quit", "إغلاق البرنامج"),
         ):
@@ -1215,7 +1232,7 @@ class App(Habits, QtCore.QObject):
         self.listener.close()
         self.tray.hide()
         for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win,
-                  self.track_win, self.widget):
+                  self.track_win, self.feedback_win, self.widget):
             if w:
                 w.close()
         self.qt_app.quit()

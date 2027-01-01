@@ -7,6 +7,7 @@ Command line:
   --locate   print the detected location as JSON and exit (used internally)
   --check-update, --download-update   see updates.py (used internally)
   --fetch-adhan   see adhan.py (used internally)
+  --send-feedback   see feedback.py (used internally)
 """
 
 from __future__ import annotations
@@ -27,10 +28,11 @@ def main() -> int:
         return 0
 
     import adhan
+    import feedback
     import updates
     from salah_ui.core import ASSET, app_command, log_msg
 
-    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv):
+    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv) or feedback.helper(sys.argv):
         return 0
     from salah_ui.single import tell_running_copy
 

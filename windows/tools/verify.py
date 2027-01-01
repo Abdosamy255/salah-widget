@@ -78,7 +78,7 @@ def render_previews() -> None:
             meal="", tasbih_on=True, tasbih=47, tasbih_armed=False, track_on=True, khatma_on=True,
             is_marked=lambda day, key: key == "Fajr", khatma=KHATMA,
             is_due=lambda day, key: day < now.date() or today[key] <= now, khatma_days=30, khatma_page=0,
-            khatma_armed=False, khatma_left=KHATMA["target"] - KHATMA["page"],
+            sender=__import__("feedback").Sender([], "", None), khatma_armed=False, khatma_left=KHATMA["target"] - KHATMA["page"],
             tab=0, act=Act(), playing=False, library=__import__("adhan").Library([], "", None), loc_note="تم التحديد تلقائيًا", loc_ok=True, detecting=False, startup=True)
         m.__dict__.update(extra)
         return m

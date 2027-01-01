@@ -8,6 +8,7 @@ Command line:
   --locate   print the detected location as JSON and exit (used internally)
   --check-update, --download-update   see updates.py (used internally)
   --fetch-adhan   see adhan.py (used internally)
+  --send-feedback   see feedback.py (used internally)
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from prayer_times import fetch_auto_location
 import adhan
+import feedback
 import updates
 from salah_ui.core import (  # noqa: F401 - part of this module's public helpers
     ASSET,
@@ -38,7 +40,7 @@ def main() -> None:
     if "--locate" in sys.argv:
         sys.stdout.write(json.dumps(fetch_auto_location(timeout=5.0)))
         return
-    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv):
+    if updates.helper(sys.argv, ASSET) or adhan.helper(sys.argv) or feedback.helper(sys.argv):
         return
     try:
         os.makedirs(DATA_DIR, exist_ok=True)

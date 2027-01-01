@@ -138,7 +138,7 @@ class TestAppHelpers(unittest.TestCase):
         windows = os.path.join(os.path.dirname(HERE), "windows")
         if not os.path.isdir(windows):
             self.skipTest("only in the repository")
-        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "test_habits.py", "test_track.py", "salah_ui/extras.py", "salah_ui/habits.py", "salah_ui/track.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
+        for name in ("prayer_times.py", "updates.py", "test_updates.py", "adhan.py", "test_adhan.py", "feedback.py", "test_feedback.py", "test_habits.py", "test_track.py", "salah_ui/extras.py", "salah_ui/habits.py", "salah_ui/track.py", "salah_ui/views.py", "salah_ui/ui.py", "salah_ui/icons.py", "salah_ui/theme.py"):
             with open(os.path.join(HERE, name), "rb") as a, open(os.path.join(windows, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), f"copy {name} to the other version too")
 
@@ -530,8 +530,11 @@ class TestWholeApp(unittest.TestCase):
         a.open_url = lambda url: None
         self.addCleanup(lambda: a.__dict__.pop("open_url", None))
         for opener, name, tabs in (("settings", "settings_win", 4), ("occasions", "occasions_win", 1),
-                                   ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2), ("khatma", "track_win", 2)):
-            self.press(a.widget, opener)
+                                   ("duas", "duas_win", 5), ("adhkar", "adhkar_win", 2), ("khatma", "track_win", 2), ("feedback", "feedback_win", 1)):
+            if opener == "feedback":
+                a.open_feedback()
+            else:
+                self.press(a.widget, opener)
             window = getattr(a, name)
             self.assertIsNotNone(window, name)
             for tab in range(tabs):

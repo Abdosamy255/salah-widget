@@ -19,6 +19,7 @@ from prayer_times import (
 )
 
 import adhan
+from feedback import Sender
 from updates import SITE_URL, VERSION, Updater
 
 from . import views, win
@@ -37,7 +38,7 @@ from .theme import get_theme
 TICK_TIMER, DHIKR_TIMER, REPIN_TIMER, MOVE_TIMER, SAVE_TIMER, COPY_TIMER, RESET_TIMER, NEXT_TIMER, UPDATE_TIMER, \
     DUA_TIMER, TASBIH_TIMER, KHATMA_TIMER = range(1, 13)
 TIMERS = {"next": NEXT_TIMER, "reset": RESET_TIMER, "dua": DUA_TIMER, "tasbih": TASBIH_TIMER, "khatma": KHATMA_TIMER}
-LOCATED, UPDATE_CHANGED, SOUND_CHANGED = 0, 1, 2  # what a WM_APP_WAKE from a worker thread is about
+LOCATED, UPDATE_CHANGED, SOUND_CHANGED, FEEDBACK_CHANGED = 0, 1, 2, 3  # what a WM_APP_WAKE from a worker thread is about
 UPDATE_FIRST, UPDATE_EVERY, UPDATE_OFFLINE = 25_000, 12 * 3_600_000, 10 * 60_000  # milliseconds
 
 
@@ -251,7 +252,7 @@ class Dialog(win.GlassWindow):
         scale = min(scale, (work.bottom - work.top) * 0.97 / h)
         pw, ph = round(w * scale), round(h * scale)
         x = (work.left + work.right - pw) // 2
-        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win
+        other = app.settings_win or app.occasions_win or app.duas_win or app.adhkar_win or app.track_win or app.feedback_win
         if other:  # sit beside the window that is already open
             r = other.rect()
             gap = round(16 * scale)
@@ -327,7 +328,7 @@ class Host(win.Window):
             return 0
         if msg == win.WM_APP_WAKE:
             {LOCATED: app.location_result, UPDATE_CHANGED: app.update_changed,
-             SOUND_CHANGED: app.sound_changed}[wparam]()
+             SOUND_CHANGED: app.sound_changed, FEEDBACK_CHANGED: app.feedback_changed}[wparam]()
             return 0
         if msg == self.taskbar_created:  # Explorer restarted and took our icon with it
             app.tray.add()
@@ -356,6 +357,7 @@ class App(Habits):
         self.duas_win = None
         self.adhkar_win = None
         self.track_win = None
+        self.feedback_win = None
         self.input_win = None
         self.init_habits()
         self.toast = None
@@ -386,6 +388,8 @@ class App(Habits):
         news = lambda: win.user32.PostMessageW(host, win.WM_APP_WAKE, SOUND_CHANGED, 0)
         self.player = Player(news, log_msg)
         self.library = adhan.Library(app_command(), ADHAN_DIR, news, log_msg)
+        self.sender = Sender(app_command(), VERSION,
+                             lambda: win.user32.PostMessageW(host, win.WM_APP_WAKE, FEEDBACK_CHANGED, 0), log_msg)
         self._asked_for_update = False    # the user is waiting for an answer to a check
         self.compute()
         self.make_widget()
@@ -603,7 +607,8 @@ class App(Habits):
 
     # ---- settings: every change applies and is saved at once
     def refresh_all(self) -> None:
-        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win):
+        for w in (self.widget, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win,
+                  self.feedback_win):
             if w:
                 w.refresh()
 
@@ -771,8 +776,8 @@ class App(Habits):
                                 "جديد: الأذان بصوت المؤذن. اضغط هنا لتختار", "bell", 20.0, self.open_sound_settings)
             elif before:
                 self.show_toast("notice", f"تم التحديث إلى {VERSION}",
-                                "جديد: علّم على صلاتك، وتابع وردك من القرآن. اضغط هنا",
-                                "check", 20.0, self.open_track)
+                                "جديد: اكتب لنا أي مشكلة أو اقتراح من داخل البرنامج. اضغط هنا",
+                                "pencil", 20.0, self.open_feedback)
             save_settings(self.settings)
 
     # ---- what habits.py needs from this system
@@ -861,6 +866,12 @@ class App(Habits):
         else:
             self.track_win = Dialog(self, "صلواتي ووردي", views.TRACK_W, views.TRACK_H, views.draw_track, tab=tab)
 
+    def open_feedback(self) -> None:
+        if self.feedback_win:
+            self.feedback_win.bring_to_front()
+        else:
+            self.feedback_win = Dialog(self, "مشكلة أو اقتراح", views.FEEDBACK_W, views.FEEDBACK_H, views.draw_feedback)
+
     def dialog_closed(self, dialog) -> None:
         if self.settings_win is dialog:
             self.settings_win = None
@@ -872,6 +883,8 @@ class App(Habits):
             self.adhkar_win = None
         if self.track_win is dialog:
             self.track_win = None
+        if self.feedback_win is dialog:
+            self.feedback_win = None
 
     def show_menu(self) -> None:
         s = self.settings
@@ -890,6 +903,7 @@ class App(Habits):
             ("toggle_lock", "قفل المكان", s["locked"]),
             ("toggle_startup", STARTUP_LABEL, is_startup_enabled()),
             None,
+            ("open_feedback", "مشكلة أو اقتراح", False),
             ("ask_for_update", f"تحديث إلى {self.updater.version}" if self.updater.info else "ابحث عن تحديث", False),
             ("quit", "إغلاق البرنامج", False),
         ])
@@ -907,7 +921,7 @@ class App(Habits):
         save_settings(self.settings)
         self.tray.remove()
         for w in (self.toast, self.input_win, self.settings_win, self.occasions_win, self.duas_win, self.adhkar_win, self.track_win,
-                  self.widget):
+                  self.feedback_win, self.widget):
             if w:
                 w.destroy()
         win.user32.PostQuitMessage(0)

@@ -13,7 +13,7 @@ chmod 755 "$ROOT"
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/salah-widget/salah_ui/fonts" \
   "$ROOT/usr/share/salah-widget/salah_ui/sounds" \
   "$ROOT/usr/share/doc/salah-widget"
-install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/updates.py "$SRC"/adhan.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
+install -m 644 "$SRC"/salah_linux.py "$SRC"/prayer_times.py "$SRC"/updates.py "$SRC"/adhan.py "$SRC"/feedback.py "$SRC"/salah-widget.svg "$ROOT/usr/share/salah-widget/"
 install -m 644 "$SRC"/salah_ui/*.py "$ROOT/usr/share/salah-widget/salah_ui/"
 install -m 644 "$SRC"/salah_ui/fonts/* "$ROOT/usr/share/salah-widget/salah_ui/fonts/"
 install -m 644 "$SRC"/salah_ui/sounds/* "$ROOT/usr/share/salah-widget/salah_ui/sounds/"

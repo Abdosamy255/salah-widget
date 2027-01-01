@@ -11,6 +11,7 @@ from unittest import mock
 
 from prayer_times import CITIES, calculate_prayer_times, get_next_prayer, get_upcoming_occasions, gregorian_to_hijri_ar, hijri_to_gregorian
 
+from feedback import Sender
 from salah_ui import extras, habits, views
 from salah_ui.core import (
     AFTER_ADHKAR, ALL_DUAS, DEFAULT_SETTINGS, DUAS_CATEGORIES, EVENING_ADHKAR, MORNING_ADHKAR, adhkar_day,
@@ -42,7 +43,8 @@ class FakeApp(habits.Habits):
         self.settings = json.loads(json.dumps(DEFAULT_SETTINGS))
         self.settings.update(settings)
         self.toast, self.toast_kind = None, ""
-        self.widget = self.duas_win = self.adhkar_win = self.settings_win = self.track_win = None
+        self.widget = self.duas_win = self.adhkar_win = self.settings_win = self.track_win = self.feedback_win = None
+        self.sender = Sender([], "test", lambda: None)
         self.visible, self.busy, self.notified, self.shown, self.alerts = True, False, set(), [], []
         self.timers: set[str] = set()
         self.init_habits()
@@ -94,6 +96,8 @@ class FakeApp(habits.Habits):
     def open_track(self, tab=0):
         self.track_win = self.track_win or FakeWindow()
         self.track_win.tab = tab
+
+    def open_feedback(self): ...
 
     def open_duas(self):
         self.duas_win = self.duas_win or FakeWindow()

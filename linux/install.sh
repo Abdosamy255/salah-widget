@@ -65,7 +65,7 @@ install_qt_pip() {
 }
 
 command -v python3 >/dev/null || fail "محتاج Python 3 الأول. ثبّته من مدير الحزم وشغّل الأمر تاني."
-for file in salah_linux.py prayer_times.py updates.py adhan.py salah-widget.svg salah_ui/app.py salah_ui/fonts/Cairo-Regular.ttf; do
+for file in salah_linux.py prayer_times.py updates.py adhan.py feedback.py salah-widget.svg salah_ui/app.py salah_ui/fonts/Cairo-Regular.ttf; do
   [ -s "$SRC/$file" ] || fail "الملف $file ناقص. نزّل ملف الـ zip من جديد وفك ضغطه كامل."
 done
 
@@ -86,7 +86,7 @@ say "نسخ البرنامج إلى $APP"
 if [ -f "$APP/salah_linux.py" ]; then "$PY" "$APP/salah_linux.py" --quit || true; fi
 if [ "$SRC" != "$APP" ]; then
   rm -rf "$APP/salah_ui"
-  cp -r "$SRC/salah_ui" "$SRC/salah_linux.py" "$SRC/prayer_times.py" "$SRC/updates.py" "$SRC/adhan.py" "$SRC/salah-widget.svg" "$SRC/uninstall.sh" "$APP/"
+  cp -r "$SRC/salah_ui" "$SRC/salah_linux.py" "$SRC/prayer_times.py" "$SRC/updates.py" "$SRC/adhan.py" "$SRC/feedback.py" "$SRC/salah-widget.svg" "$SRC/uninstall.sh" "$APP/"
 fi
 chmod +x "$APP/salah_linux.py" "$APP/uninstall.sh"
 find "$APP/salah_ui" -name '__pycache__' -type d -prune -exec rm -rf {} +

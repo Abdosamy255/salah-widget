@@ -31,6 +31,7 @@ OCCASIONS_W, OCCASIONS_H = 440, 640
 DUAS_W, DUAS_H = 520, 710
 ADHKAR_W, ADHKAR_H = 520, 710
 TRACK_W, TRACK_H = 440, 660
+FEEDBACK_W, FEEDBACK_H = 460, 560
 ADHKAR_PER_PAGE = 3                   # cards the "back" button of the adhkar list jumps over
 TOAST_W, TOAST_PAD = 372, 18          # TOAST_PAD leaves room for the soft shadow
 RADIUS = 8                            # matches the Windows 11 window corner
@@ -476,6 +477,7 @@ def draw_settings(c, ui, m) -> None:
     W = SETTINGS_W
     glass(c, th, W, SETTINGS_H, max(0.90, m.glass))
     window_header(c, ui, th, W, "الإعدادات", m.act.close)
+    pill_button(c, ui, th, "feedback", 60, 14, 142, 30, "مشكلة أو اقتراح؟", m.act.open_feedback, ic="pencil", size=11.5)
     segmented(c, ui, th, "tabs", 20, 58, W - 40, 38, TABS, m.tab, m.act.set_tab)
     (_settings_location, _settings_alerts, _settings_sound, _settings_extras, _settings_look)[m.tab](c, ui, m)
 
@@ -1180,6 +1182,57 @@ def _khatma_running(c, ui, m, x, w) -> None:
         c.text("لو فاتك يوم يتوزّع الباقي على الأيام وحده", x + w - 16, y + 94, 11, th.sub)
         pill_button(c, ui, th, "khatma_end", x + 16, y + 105, w - 32, 28, "اضغط مرة أخرى للتأكيد" if m.khatma_armed
                     else "ابدأ ختمة جديدة من الأول", m.act.end_khatma, size=11.5)
+
+
+# --------------------------------------------------------------------------- a message to the developer
+def draw_feedback(c, ui, m) -> None:
+    ui.begin()
+    th, W, H, s = m.theme, FEEDBACK_W, FEEDBACK_H, m.sender
+    glass(c, th, W, H, max(0.94, m.glass))
+    window_header(c, ui, th, W, "مشكلة أو اقتراح", m.act.close)
+    x, w = 20, W - 40
+    if s.state == "sent":
+        _done_mark(c, th, W / 2, 210, 36, 1.0)
+        c.text("وصلت رسالتك", W / 2, 292, 20, th.text, "b", "c")
+        c.text("شكرًا لك، رأيك يحسّن البرنامج لكل من يستخدمه", W / 2, 320, 12.5, th.sub, "r", "c")
+        pill_button(c, ui, th, "feedback_more", x + w / 2 + 5, H - 64, w / 2 - 5, 42, "رسالة أخرى", m.act.write_message, size=12.5)
+        pill_button(c, ui, th, "feedback_close", x, H - 64, w / 2 - 5, 42, "إغلاق", m.act.close, primary=True, size=12.5)
+        return
+    sending = s.state == "sending"
+    segmented(c, ui, th, "feedback_kind", x, 62, w, 40, ("عندي مشكلة", "أقترح ميزة"), s.kind, m.act.feedback_kind, size=13)
+
+    # the message: a click anywhere on it opens the text field
+    y, h = 116, 244
+    if not sending:
+        ui.region("message", x, y, w, h, m.act.write_message)
+    hover = ui.hover("message")
+    c.rrect(x, y, w, h, 14, fill=mix(th.card, th.card_hi, hover), stroke=mix(th.line, th.accent, 0.3 + 0.5 * hover))
+    if s.message:
+        lines = [line for part in s.message.split("\n") for line in _wrap(c, part, 13.5, "r", w - 40)]
+        shown = lines if len(lines) <= 8 else lines[:7] + ["…"]
+        for i, line in enumerate(shown):
+            c.text(line, x + w - 20, y + 32 + i * 24, 13.5, th.text)
+        icon(c, "pencil", x + 22, y + h - 20, 15, th.accent, 1.4)
+        c.text("تعديل", x + 36, y + h - 15.5, 11.5, th.accent, "s", "l")
+    else:
+        c.circle(W / 2, y + 84, 28, fill=th.active, stroke=th.active_edge)
+        icon(c, "pencil", W / 2, y + 84, 26, th.accent, 1.5)
+        c.text("اضغط هنا واكتب", W / 2, y + 144, 15, th.text, "b", "c")
+        c.text(("ماذا حدث؟ وماذا كنت تفعل وقتها؟", "ما الميزة؟ وفيمَ ستفيدك؟")[s.kind], W / 2, y + 168, 12, th.sub, "r", "c")
+
+    y = 372
+    c.rrect(x, y, w, 60, 12, fill=th.card, stroke=th.line)
+    c.text("للرد عليك (اختياري)", x + w - 16, y + 26, 12.5, th.text, "s")
+    note = s.contact or "اترك إيميلًا أو رقمًا لو تحب أن نرد"
+    c.text(note, x + w - 16, y + 45, fit(c, note, 11.5, "r", w - 130), th.accent if s.contact else th.sub)
+    pill_button(c, ui, th, "contact", x + 14, y + 13, 84, 34, "تعديل" if s.contact else "اكتب", m.act.write_contact,
+                enabled=not sending, size=12)
+    if s.state == "failed":
+        c.text("لم تُرسل. تأكد من الإنترنت وحاول مرة أخرى، وكلامك محفوظ", W / 2, 462, 12, th.accent, "s", "c")
+    else:
+        c.text(f"يُرسل مع كلامك رقم الإصدار ({VERSION}) ونوع النظام فقط", W / 2, 462, 11, th.dim, "r", "c")
+    pill_button(c, ui, th, "feedback_send", x, H - 74, w, 48, "جارٍ الإرسال…" if sending else "إرسال", m.act.send_feedback,
+                primary=bool(s.message) and not sending, enabled=bool(s.message) and not sending, size=14)
 
 
 # --------------------------------------------------------------------------- toasts
